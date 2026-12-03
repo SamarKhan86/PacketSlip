@@ -67,6 +67,7 @@ const (
 	swRestore   = 9
 	cwUseDefault = 0x80000000
 
+	colorWindow  = 5
 	colorBtnFace = 15
 
 	idcArrow    = 32512
@@ -580,6 +581,17 @@ func warpStatus(ctx context.Context) string {
 	return strings.TrimSpace(out)
 }
 
+func warpStatusIncompatible(status string) (string, string) {
+	st := strings.ToLower(strings.TrimSpace(status))
+	if strings.Contains(st, "disconnected") && !strings.Contains(st, "connected to") && !strings.Contains(st, "connecting") {
+		return "", ""
+	}
+	if strings.Contains(st, "connecting") || strings.Contains(st, "connected to") || strings.Contains(st, "status update: connected") {
+		return "Cloudflare WARP", "WARP tunnel active"
+	}
+	return "WARP (active or status unknown)", strings.TrimSpace(status)
+}
+
 func incompatible(ctx context.Context, procs map[string]bool) (string, string) {
 	riotProcs := []string{
 		"valorant.exe",
@@ -594,13 +606,7 @@ func incompatible(ctx context.Context, procs map[string]bool) (string, string) {
 		}
 	}
 	if procs["warp-svc.exe"] || procs["cloudflare warp.exe"] || procs["warp-cli.exe"] {
-		st := strings.ToLower(warpStatus(ctx))
-		if strings.Contains(st, "connected") || strings.Contains(st, "connecting") {
-			return "Cloudflare WARP", "WARP tunnel active"
-		}
-		if !strings.Contains(st, "disconnected") {
-			return "WARP (active or status unknown)", st
-		}
+		return warpStatusIncompatible(warpStatus(ctx))
 	}
 	return "", ""
 }
@@ -794,6 +800,10 @@ func begin(ctx context.Context, exePath string, args []string, runDir string) er
 }
 
 func stop() error {
+	return stopEngine(true)
+}
+
+func stopEngine(stopDriver bool) error {
 	engineMu.Lock()
 	cmd := engineCmd
 	jobObj := engineJob
@@ -829,7 +839,7 @@ func stop() error {
 	if pid > 0 {
 		killProcessTree(pid)
 	}
-	if isAdmin() {
+	if stopDriver && isAdmin() {
 		stopWinDivertDriverBestEffort()
 	}
 
@@ -860,9 +870,15 @@ func stop() error {
 	return nil
 }
 
+func stopOnlyEngine() {
+	if running() {
+		_ = stopEngine(false)
+	}
+}
+
 func stopForce() {
 	if running() {
-		_ = stop()
+		_ = stopEngine(true)
 	}
 }
 
@@ -1183,7 +1199,7 @@ func main() {
 	wc.HInstance = hInst
 	wc.HIcon = hIcon
 	wc.HCursor = hCursor
-	wc.HbrBackground = colorBtnFace + 1
+	wc.HbrBackground = colorWindow + 1
 	wc.LpszClassName = u16(winClassName)
 	wc.HIconSm = hIcon
 
@@ -1198,7 +1214,7 @@ func main() {
 		uintptr(unsafe.Pointer(u16(winClassName))),
 		uintptr(unsafe.Pointer(u16(winTitle))),
 		uintptr(style),
-		cwUseDefault, cwUseDefault, 580, 500,
+		cwUseDefault, cwUseDefault, 500, 485,
 		0, 0, hInst, 0,
 	)
 	if mainHwnd == 0 {
@@ -1211,7 +1227,7 @@ func main() {
 		uintptr(unsafe.Pointer(u16("Segoe UI"))),
 	)
 	hFontBold, _, _ = procCreateFontW.Call(
-		uintptr(^uint32(17)+1), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 0, 0,
+		uintptr(^uint32(25)+1), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 0, 0,
 		uintptr(unsafe.Pointer(u16("Segoe UI"))),
 	)
 	if hFont == 0 {
@@ -1221,19 +1237,20 @@ func main() {
 		hFontBold = hFont
 	}
 
-	child("STATIC", winTitle, 0, 0, 16, 12, 300, 24, 0, hFontBold)
-	child("STATIC", "Steam  /  Discord  /  Riot  /  WARP", 0, 0, 16, 38, 360, 20, 0, hFont)
-	lblStatus = child("STATIC", "OFF - ready", 0, 0, 16, 62, 530, 22, 0, hFont)
+	child("STATIC", winTitle, 0, 0, 16, 12, 452, 34, 0, hFontBold)
+	child("STATIC", "Steam  /  Discord  /  Riot  /  WARP", 0, 0, 16, 50, 452, 22, 0, hFont)
+	lblStatus = child("STATIC", "Direct - no network changes", 0, 0, 16, 76, 452, 22, 0, hFont)
 
-	btnStart = child("BUTTON", "Start website access", bsDefPushButton|wsTabStop, 0, 16, 92, 168, 34, idBtnStart, hFont)
-	btnDirect = child("BUTTON", "Game / WARP (direct)", bsPushButton|wsTabStop, 0, 192, 92, 174, 34, idBtnDirect, hFont)
-	btnCheck = child("BUTTON", "Check connection", bsPushButton|wsTabStop, 0, 374, 92, 172, 34, idBtnCheck, hFont)
+	btnStart = child("BUTTON", "Start website access", bsDefPushButton|wsTabStop, 0, 16, 108, 452, 38, idBtnStart, hFont)
+	btnDirect = child("BUTTON", "Game / WARP (direct)", bsPushButton|wsTabStop, 0, 16, 154, 452, 36, idBtnDirect, hFont)
+	child("STATIC", "Website access only. Direct mode stops the packet engine.", 0, 0, 16, 200, 452, 22, 0, hFont)
 
-	editLog = child("EDIT", "", esMultiline|esAutoVScroll|esReadOnly|wsVScroll|wsBorder, wsExClientEdge, 16, 136, 530, 260, idEditLog, hFont)
+	editLog = child("EDIT", "", esMultiline|esAutoVScroll|esReadOnly|wsVScroll|wsBorder, wsExClientEdge, 16, 228, 452, 134, idEditLog, hFont)
 
-	btnSave = child("BUTTON", "Save report", bsPushButton|wsTabStop, 0, 16, 406, 120, 32, idBtnSave, hFont)
-	btnQuit = child("BUTTON", "Quit", bsPushButton|wsTabStop, 0, 426, 406, 120, 32, idBtnQuit, hFont)
-	child("STATIC", "Minimize to hide in tray. Close or Quit stops the engine and exits.", 0, 0, 148, 412, 270, 24, 0, hFont)
+	btnCheck = child("BUTTON", "Check connection", bsPushButton|wsTabStop, 0, 16, 372, 144, 32, idBtnCheck, hFont)
+	btnSave = child("BUTTON", "Save report", bsPushButton|wsTabStop, 0, 170, 372, 144, 32, idBtnSave, hFont)
+	btnQuit = child("BUTTON", "Quit", bsPushButton|wsTabStop, 0, 324, 372, 144, 32, idBtnQuit, hFont)
+	child("STATIC", "Minimize to keep in tray. Close or Quit stops the engine.", 0, 0, 16, 414, 452, 22, 0, hFont)
 
 	trayAdd()
 	if !trayAdded.Load() {

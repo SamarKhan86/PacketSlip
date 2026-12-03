@@ -194,7 +194,7 @@ func autoAccess(ctx context.Context, alternate bool) (string, string, error) {
 
 		if !running() {
 			logLine("engine exited during checks; see engine.log")
-			stopForce()
+			stopOnlyEngine()
 			continue
 		}
 
@@ -217,7 +217,7 @@ func autoAccess(ctx context.Context, alternate bool) (string, string, error) {
 		improved := afterOK > beforeOK
 		controlBroken := beforeControlOK && !controlOK(after)
 		if !improved || controlBroken {
-			stopForce()
+			stopOnlyEngine()
 			logLine("NO VERIFIED IMPROVEMENT - engine stopped")
 			continue
 		}

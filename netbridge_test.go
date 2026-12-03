@@ -101,3 +101,22 @@ func TestJobObjectKillsChildImmediately(t *testing.T) {
 		t.Fatal("child process did not exit within 2s after TerminateJobObject")
 	}
 }
+
+func TestWarpStatusIncompatible(t *testing.T) {
+	cases := []struct {
+		status string
+		want   string
+	}{
+		{"Status update: Disconnected\nReason: Manual Disconnection", ""},
+		{"Status update: Connected", "Cloudflare WARP"},
+		{"Status update: Connecting", "Cloudflare WARP"},
+		{"Connected to Cloudflare WARP", "Cloudflare WARP"},
+		{"WARP status unavailable", "WARP (active or status unknown)"},
+	}
+	for _, tc := range cases {
+		got, _ := warpStatusIncompatible(tc.status)
+		if got != tc.want {
+			t.Fatalf("warpStatusIncompatible(%q) = %q, want %q", tc.status, got, tc.want)
+		}
+	}
+}
