@@ -6,8 +6,8 @@ const (
 	modeFull       = "full"
 	modeDriverless = "driverless"
 
-	driverlessProxyAddr = "127.0.0.1:10808"
-	driverlessProxyURL  = "http://127.0.0.1:10808"
+	driverlessProxyAddr = "socks=127.0.0.1:10808"
+	driverlessProxyURL  = "socks5://127.0.0.1:10808"
 )
 
 type strategy struct {
