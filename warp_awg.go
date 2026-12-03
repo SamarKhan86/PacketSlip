@@ -367,6 +367,23 @@ func probeWarpEndpoint(ctx context.Context, endpoint, privKeyB64 string) (time.D
 	return time.Since(start), true
 }
 
+// checkWarpEndpoint probes an existing WARP endpoint up to 2 times to avoid
+// false positives from single-packet UDP loss.
+func checkWarpEndpoint(ctx context.Context, endpoint, privKeyB64 string) (time.Duration, bool) {
+	if strings.TrimSpace(endpoint) == "" || strings.TrimSpace(privKeyB64) == "" {
+		return 0, false
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if ctx.Err() != nil {
+			return 0, false
+		}
+		if rtt, ok := probeWarpEndpoint(ctx, endpoint, privKeyB64); ok {
+			return rtt, true
+		}
+	}
+	return 0, false
+}
+
 func generateWarpCandidates(count int) []string {
 	prefixes := []string{
 		"188.114.96.",

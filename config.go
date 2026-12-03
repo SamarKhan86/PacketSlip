@@ -10,6 +10,7 @@ type appConfig struct {
 	FullStrategyID       string `json:"full_strategy_id"`
 	DriverlessStrategyID string `json:"driverless_strategy_id"`
 	LastMode             string `json:"last_mode"`
+	LastWarpEndpoint     string `json:"last_warp_endpoint"`
 }
 
 func configPath() string {

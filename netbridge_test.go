@@ -176,6 +176,7 @@ func TestConfigRoundTrip(t *testing.T) {
 		FullStrategyID:       "zapret-discord-1",
 		DriverlessStrategyID: "byedpi-split",
 		LastMode:             modeDriverless,
+		LastWarpEndpoint:     "188.114.97.135:8886",
 	}
 	if err := saveConfigTo(path, want); err != nil {
 		t.Fatalf("saveConfigTo failed: %v", err)
