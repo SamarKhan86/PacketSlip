@@ -150,6 +150,7 @@ const (
 	idBtnModeFull = 107
 	idBtnModeSafe = 108
 	idBtnRescan   = 109
+	idBtnWarpCfg  = 110
 
 	idMenuOpen       = 201
 	idMenuHide       = 202
@@ -362,6 +363,7 @@ var (
 	btnModeSafe uintptr
 	btnStart    uintptr
 	btnDirect   uintptr
+	btnWarpCfg  uintptr
 	btnCheck    uintptr
 	btnRescan   uintptr
 	btnSave     uintptr
@@ -644,6 +646,7 @@ func refresh() {
 	enable(btnModeSafe, !busy && !eng)
 	enable(btnStart, !busy)
 	enable(btnDirect, !busy)
+	enable(btnWarpCfg, !busy)
 	enable(btnCheck, !busy)
 	enable(btnRescan, !busy)
 	enable(btnSave, true)
@@ -1194,6 +1197,35 @@ func action(id int) {
 			return "Direct - website engine off", diag, nil
 		})
 
+	case idBtnWarpCfg:
+		job("Scanning WARP endpoints...", func(ctx context.Context) (string, string, error) {
+			logLine("Loading or registering Cloudflare WARP identity...")
+			id, src, err := loadOrRegisterWarpIdentity(ctx)
+			if err != nil {
+				return "", "", err
+			}
+			logLine("Using WARP identity from: " + src)
+			setStatus("Scanning WARP UDP endpoints (188.114.x.x)...")
+			logLine("Scanning Cloudflare WARP endpoints with AmneziaWG junk packets (Jc=5)...")
+			endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 5)
+			if err != nil {
+				return "", "", err
+			}
+			best := endpoints[0]
+			confPath, err := writeAmneziaWGConfig(id, best.Endpoint)
+			if err != nil {
+				return "", "", err
+			}
+			var sb strings.Builder
+			sb.WriteString("Found responsive WARP endpoints:\r\n")
+			for i, ep := range endpoints {
+				sb.WriteString(fmt.Sprintf("  %d. %s (%d ms)\r\n", i+1, ep.Endpoint, ep.RTT.Milliseconds()))
+			}
+			sb.WriteString("Saved AmneziaWG config:\r\n  " + confPath + "\r\n")
+			sb.WriteString("Import this .conf file in AmneziaVPN and click Connect.")
+			return fmt.Sprintf("WARP ready (%s, %d ms)", best.Endpoint, best.RTT.Milliseconds()), sb.String(), nil
+		})
+
 	case idBtnCheck:
 		job("Testing connectivity...", func(ctx context.Context) (string, string, error) {
 			proxyURL := ""
@@ -1315,7 +1347,7 @@ func statusColor() uintptr {
 	switch {
 	case strings.HasPrefix(s, "running"):
 		return colDotOk
-	case strings.HasPrefix(s, "testing"), strings.HasPrefix(s, "checking"), strings.HasPrefix(s, "stopping"), strings.HasPrefix(s, "switching"), strings.HasPrefix(s, "flushing"), strings.HasPrefix(s, "activating"), strings.HasPrefix(s, "re-scanning"):
+	case strings.HasPrefix(s, "testing"), strings.HasPrefix(s, "checking"), strings.HasPrefix(s, "stopping"), strings.HasPrefix(s, "switching"), strings.HasPrefix(s, "flushing"), strings.HasPrefix(s, "activating"), strings.HasPrefix(s, "re-scanning"), strings.HasPrefix(s, "scanning"):
 		return colDotWarn
 	case strings.Contains(s, "error"), strings.Contains(s, "failed"), strings.Contains(s, "mismatch"), strings.Contains(s, "active; use direct"):
 		return colDotErr
@@ -1695,7 +1727,8 @@ func main() {
 	btnModeSafe = child("BUTTON", "Vanguard-Safe (No Driver)", bsOwnerDraw|wsTabStop, 0, margin+mw+modeGap, dp(114), cw-mw-modeGap, dp(34), idBtnModeSafe, hFont)
 
 	btnStart = child("BUTTON", "Start website access", bsOwnerDraw|wsTabStop, 0, margin, dp(156), cw, dp(42), idBtnStart, hFontBtn)
-	btnDirect = child("BUTTON", "Game / WARP (direct)", bsOwnerDraw|wsTabStop, 0, margin, dp(206), cw, dp(36), idBtnDirect, hFontBtn)
+	btnDirect = child("BUTTON", "Game / WARP (direct)", bsOwnerDraw|wsTabStop, 0, margin, dp(206), mw, dp(36), idBtnDirect, hFontBtn)
+	btnWarpCfg = child("BUTTON", "WARP Config (AmneziaWG)", bsOwnerDraw|wsTabStop, 0, margin+mw+modeGap, dp(206), cw-mw-modeGap, dp(36), idBtnWarpCfg, hFontBtn)
 	lblInfo = child("STATIC", "", 0, 0, margin, dp(250), cw, dp(20), 0, hFont)
 
 	logCardRect = rect{Left: margin, Top: dp(276), Right: margin + cw, Bottom: dp(436)}
