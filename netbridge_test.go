@@ -136,7 +136,6 @@ func TestExtractEmbeddedEngines(t *testing.T) {
 	engines := map[string][]string{
 		"goodbyedpi": {"goodbyedpi.exe", "WinDivert.dll", "WinDivert64.sys"},
 		"zapret":     {"winws.exe", "cygwin1.dll", "WinDivert.dll", "WinDivert64.sys"},
-		"byedpi":     {"ciadpi.exe"},
 	}
 	for eng, files := range engines {
 		dir := filepath.Join(t.TempDir(), eng)
@@ -173,10 +172,8 @@ func TestScoreResults(t *testing.T) {
 func TestConfigRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	want := appConfig{
-		FullStrategyID:       "zapret-discord-1",
-		DriverlessStrategyID: "byedpi-split",
-		LastMode:             modeDriverless,
-		LastWarpEndpoint:     "188.114.97.135:8886",
+		FullStrategyID:   "gdpi-5-ttl",
+		LastWarpEndpoint: "188.114.97.135:8886",
 	}
 	if err := saveConfigTo(path, want); err != nil {
 		t.Fatalf("saveConfigTo failed: %v", err)

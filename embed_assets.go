@@ -8,13 +8,12 @@ import (
 	"path/filepath"
 )
 
-//go:embed assets/goodbyedpi/* assets/byedpi/* assets/zapret/*
+//go:embed assets/goodbyedpi/* assets/zapret/*
 var embeddedEngines embed.FS
 
 var engineMainExe = map[string]string{
 	"goodbyedpi": "goodbyedpi.exe",
 	"zapret":     "winws.exe",
-	"byedpi":     "ciadpi.exe",
 }
 
 func extractEmbeddedEngine(engine, destDir string) (string, error) {

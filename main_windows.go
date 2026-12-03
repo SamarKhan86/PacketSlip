@@ -142,16 +142,14 @@ const (
 	timerIDCompat    = 1
 	timerIDWarpCheck = 2
 
-	idBtnStart    = 101
-	idBtnDirect   = 102
-	idBtnCheck    = 103
-	idBtnSave     = 104
-	idBtnQuit     = 105
-	idEditLog     = 106
-	idBtnModeFull = 107
-	idBtnModeSafe = 108
-	idBtnRescan   = 109
-	idBtnWarpCfg  = 110
+	idBtnStart   = 101
+	idBtnDirect  = 102
+	idBtnCheck   = 103
+	idBtnSave    = 104
+	idBtnQuit    = 105
+	idEditLog    = 106
+	idBtnRescan  = 109
+	idBtnWarpCfg = 110
 
 	idMenuOpen       = 201
 	idMenuHide       = 202
@@ -360,8 +358,6 @@ var (
 	lblStatus   uintptr
 	lblInfo     uintptr
 	lblFooter   uintptr
-	btnModeFull uintptr
-	btnModeSafe uintptr
 	btnStart    uintptr
 	btnDirect   uintptr
 	btnWarpCfg  uintptr
@@ -384,10 +380,7 @@ var (
 	busyMu sync.Mutex
 	isBusy bool
 
-	presetAlt   atomic.Bool
-	modeMu      sync.Mutex
-	currentMode = modeFull
-	activeMode  = modeFull
+	presetAlt atomic.Bool
 
 	manualMu     sync.Mutex
 	manualExe    string
@@ -592,47 +585,6 @@ func running() bool {
 	return engineCmd != nil
 }
 
-func getMode() string {
-	modeMu.Lock()
-	defer modeMu.Unlock()
-	return currentMode
-}
-
-func setMode(mode string) {
-	if mode != modeDriverless {
-		mode = modeFull
-	}
-	modeMu.Lock()
-	currentMode = mode
-	modeMu.Unlock()
-
-	cfg := loadConfig()
-	cfg.LastMode = mode
-	_ = saveConfig(cfg)
-
-	if lblInfo != 0 {
-		if mode == modeDriverless {
-			set(lblInfo, "Vanguard-Safe: driverless local proxy, safe for VALORANT.")
-		} else {
-			set(lblInfo, "Full Bypass: system-wide Discord/UDP + websites (admin).")
-		}
-	}
-	_, _, _ = procInvalidateRect.Call(btnModeFull, 0, 0)
-	_, _, _ = procInvalidateRect.Call(btnModeSafe, 0, 0)
-}
-
-func getActiveMode() string {
-	modeMu.Lock()
-	defer modeMu.Unlock()
-	return activeMode
-}
-
-func setActiveMode(mode string) {
-	modeMu.Lock()
-	activeMode = mode
-	modeMu.Unlock()
-}
-
 func refresh() {
 	if lblStatus == 0 || quitting.Load() {
 		return
@@ -648,8 +600,6 @@ func refresh() {
 		set(btnStart, "Start website access")
 	}
 
-	enable(btnModeFull, !busy && !eng)
-	enable(btnModeSafe, !busy && !eng)
 	enable(btnStart, !busy)
 	enable(btnDirect, !busy)
 	enable(btnWarpCfg, !busy)
@@ -897,10 +847,6 @@ func choose() {
 }
 
 func begin(ctx context.Context, exePath string, args []string, runDir string) error {
-	return beginEngine(ctx, exePath, args, runDir, true)
-}
-
-func beginEngine(ctx context.Context, exePath string, args []string, runDir string, checkCompat bool) error {
 	engineMu.Lock()
 	defer engineMu.Unlock()
 
@@ -908,14 +854,12 @@ func beginEngine(ctx context.Context, exePath string, args []string, runDir stri
 		return errors.New("already running")
 	}
 
-	if checkCompat {
-		if procs, err := names(ctx); err == nil {
-			if bad, why := incompatible(ctx, procs); bad != "" {
-				return fmt.Errorf("%s is active; use Vanguard-Safe mode or Direct (%s)", bad, why)
-			}
-			if procs["goodbyedpi.exe"] || procs["winws.exe"] {
-				return errors.New("another DPI engine is running")
-			}
+	if procs, err := names(ctx); err == nil {
+		if bad, why := incompatible(ctx, procs); bad != "" {
+			return fmt.Errorf("%s is active; use direct mode (%s)", bad, why)
+		}
+		if procs["goodbyedpi.exe"] || procs["winws.exe"] {
+			return errors.New("another DPI engine is running")
 		}
 	}
 
@@ -1041,11 +985,8 @@ func stopEngine(stopDriver bool) error {
 	if pid > 0 {
 		killProcessTree(pid)
 	}
-	if stopDriver {
-		restoreSystemProxy()
-		if isAdmin() {
-			stopWinDivertDriverBestEffort()
-		}
+	if stopDriver && isAdmin() {
+		stopWinDivertDriverBestEffort()
 	}
 
 	if done != nil {
@@ -1102,7 +1043,6 @@ func quit() {
 			_, _, _ = procKillTimer.Call(mainHwnd, timerIDWarpCheck)
 		}
 		trayDelete()
-		restoreSystemProxy()
 		stopForce()
 
 		if currentThreadID() == uiThread && mainHwnd != 0 {
@@ -1124,19 +1064,18 @@ func startConnect(forceRescan bool) {
 			if err := stop(); err != nil {
 				return "", "", err
 			}
-			return "OFF - website engine stopped", "Owned engine stopped.", nil
+			return "OFF - website engine stopped", "Owned engine stopped. Driver may remain loaded; reboot before gaming if needed.", nil
 		})
 		return
 	}
 
-	mode := getMode()
-	if mode == modeFull && !isAdmin() {
+	if !isAdmin() {
 		exe, err := os.Executable()
 		if err != nil {
 			alert(err.Error())
 			return
 		}
-		args := "--start --mode full"
+		args := "--start"
 		if forceRescan {
 			args += " --rescan"
 		}
@@ -1149,7 +1088,7 @@ func startConnect(forceRescan bool) {
 			swShow,
 		)
 		if r <= 32 {
-			appendLog("Administrator permission was not granted. Switch to Vanguard-Safe mode to run without admin.")
+			appendLog("Administrator permission was not granted. Nothing started.")
 			return
 		}
 		quit()
@@ -1161,13 +1100,8 @@ func startConnect(forceRescan bool) {
 		statusVerb = "Re-scanning strategies..."
 	}
 	job(statusVerb, func(ctx context.Context) (string, string, error) {
-		setActiveMode(mode)
-		if mode == modeDriverless {
-			logLine("Starting Vanguard-Safe (Driverless) mode — no kernel driver loaded...")
-		} else {
-			logLine("Starting Full Bypass (Discord + UDP) mode...")
-		}
-		name, status, err := autoConnect(ctx, mode, forceRescan)
+		logLine("Checking Steam, Discord, Riot and other HTTPS endpoints...")
+		name, status, err := autoConnect(ctx, forceRescan)
 		if err != nil {
 			return "", "", err
 		}
@@ -1201,14 +1135,6 @@ func promptWarpRescan(ep string) {
 
 func action(id int) {
 	switch id {
-	case idBtnModeFull:
-		setMode(modeFull)
-		appendLog("Selected mode: Full Bypass (Discord + UDP)")
-
-	case idBtnModeSafe:
-		setMode(modeDriverless)
-		appendLog("Selected mode: Vanguard-Safe (Driverless proxy, no WinDivert)")
-
 	case idBtnStart:
 		startConnect(false)
 
@@ -1263,11 +1189,7 @@ func action(id int) {
 
 	case idBtnCheck:
 		job("Testing connectivity...", func(ctx context.Context) (string, string, error) {
-			proxyURL := ""
-			if running() && getActiveMode() == modeDriverless {
-				proxyURL = driverlessProxyURL
-			}
-			results := checkAccessWithProxy(ctx, proxyURL)
+			results := checkAccess(ctx)
 			okCount, _, summary := accessSummary(results)
 
 			cfg := loadConfig()
@@ -1423,30 +1345,6 @@ func drawButton(dis *drawItemStruct) {
 
 	var bgCol, bdrCol, txtCol uintptr
 	switch dis.CtlID {
-	case idBtnModeFull:
-		if getMode() == modeFull {
-			bgCol, bdrCol, txtCol = colBlueDis, colBlue, colText
-		} else {
-			bgCol, bdrCol, txtCol = colSecBg, colSecBdr, colMuted
-		}
-		if pressed {
-			bgCol = colSecPr
-		}
-		if disabled && getMode() != modeFull {
-			bgCol, bdrCol, txtCol = colSecDis, colBorder, colMuted
-		}
-	case idBtnModeSafe:
-		if getMode() == modeDriverless {
-			bgCol, bdrCol, txtCol = colBlueDis, colBlue, colText
-		} else {
-			bgCol, bdrCol, txtCol = colSecBg, colSecBdr, colMuted
-		}
-		if pressed {
-			bgCol = colSecPr
-		}
-		if disabled && getMode() != modeDriverless {
-			bgCol, bdrCol, txtCol = colSecDis, colBorder, colMuted
-		}
 	case idBtnStart:
 		if running() {
 			bgCol, bdrCol, txtCol = colRed, colRed, colText
@@ -1582,7 +1480,7 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case wmTimer:
-		if wParam == timerIDCompat && running() && getActiveMode() == modeFull {
+		if wParam == timerIDCompat && running() {
 			go func() {
 				procs, err := names(appCtx)
 				if err != nil {
@@ -1687,31 +1585,16 @@ func main() {
 		}
 	}
 
-	cfg := loadConfig()
-	currentMode = cfg.LastMode
-	if currentMode != modeDriverless {
-		currentMode = modeFull
-	}
-
 	startImmediately := false
 	forceRescan := false
-	for i := 1; i < len(os.Args); i++ {
-		switch os.Args[i] {
+	for _, arg := range os.Args[1:] {
+		switch arg {
 		case "--start":
 			startImmediately = true
 		case "--rescan":
 			forceRescan = true
 		case "--alternate":
 			presetAlt.Store(true)
-		case "--mode":
-			if i+1 < len(os.Args) {
-				i++
-				if os.Args[i] == modeDriverless {
-					currentMode = modeDriverless
-				} else if os.Args[i] == modeFull {
-					currentMode = modeFull
-				}
-			}
 		}
 	}
 
@@ -1757,7 +1640,7 @@ func main() {
 		uintptr(unsafe.Pointer(u16(winClassName))),
 		uintptr(unsafe.Pointer(u16(winTitle))),
 		uintptr(style),
-		cwUseDefault, cwUseDefault, uintptr(dp(548)), uintptr(dp(578)),
+		cwUseDefault, cwUseDefault, uintptr(dp(548)), uintptr(dp(544)),
 		0, 0, hInst, 0,
 	)
 	if mainHwnd == 0 {
@@ -1811,38 +1694,33 @@ func main() {
 	dotRect = rect{Left: margin, Top: dp(85), Right: margin + dp(10), Bottom: dp(95)}
 	lblStatus = child("STATIC", statusStr, 0, 0, margin+dp(18), dp(80), cw-dp(18), dp(22), 0, hFontBtn)
 
-	modeGap := dp(8)
-	mw := (cw - modeGap) / 2
-	btnModeFull = child("BUTTON", "Full Bypass (Discord + UDP)", bsOwnerDraw|wsTabStop, 0, margin, dp(114), mw, dp(34), idBtnModeFull, hFont)
-	btnModeSafe = child("BUTTON", "Vanguard-Safe (No Driver)", bsOwnerDraw|wsTabStop, 0, margin+mw+modeGap, dp(114), cw-mw-modeGap, dp(34), idBtnModeSafe, hFont)
+	gap := dp(8)
+	mw := (cw - gap) / 2
+	btnStart = child("BUTTON", "Start website access", bsOwnerDraw|wsTabStop, 0, margin, dp(116), cw, dp(42), idBtnStart, hFontBtn)
+	btnDirect = child("BUTTON", "Game / WARP (direct)", bsOwnerDraw|wsTabStop, 0, margin, dp(166), mw, dp(36), idBtnDirect, hFontBtn)
+	btnWarpCfg = child("BUTTON", "WARP Config (AmneziaWG)", bsOwnerDraw|wsTabStop, 0, margin+mw+gap, dp(166), cw-mw-gap, dp(36), idBtnWarpCfg, hFontBtn)
+	lblInfo = child("STATIC", "Local DPI bypass for websites, or WARP Config for Discord & games.", 0, 0, margin, dp(212), cw, dp(20), 0, hFont)
 
-	btnStart = child("BUTTON", "Start website access", bsOwnerDraw|wsTabStop, 0, margin, dp(156), cw, dp(42), idBtnStart, hFontBtn)
-	btnDirect = child("BUTTON", "Game / WARP (direct)", bsOwnerDraw|wsTabStop, 0, margin, dp(206), mw, dp(36), idBtnDirect, hFontBtn)
-	btnWarpCfg = child("BUTTON", "WARP Config (AmneziaWG)", bsOwnerDraw|wsTabStop, 0, margin+mw+modeGap, dp(206), cw-mw-modeGap, dp(36), idBtnWarpCfg, hFontBtn)
-	lblInfo = child("STATIC", "", 0, 0, margin, dp(250), cw, dp(20), 0, hFont)
-
-	logCardRect = rect{Left: margin, Top: dp(276), Right: margin + cw, Bottom: dp(436)}
+	logCardRect = rect{Left: margin, Top: dp(238), Right: margin + cw, Bottom: dp(404)}
 	pad := dp(10)
-	editLog = child("EDIT", "", esMultiline|esAutoVScroll|esReadOnly|wsVScroll, 0, margin+pad, dp(276)+pad, cw-pad*2, dp(160)-pad*2, idEditLog, hFontMono)
+	editLog = child("EDIT", "", esMultiline|esAutoVScroll|esReadOnly|wsVScroll, 0, margin+pad, dp(238)+pad, cw-pad*2, dp(166)-pad*2, idEditLog, hFontMono)
 	if editLog != 0 && procSetWindowTheme.Find() == nil {
 		_, _, _ = procSetWindowTheme.Call(editLog, uintptr(unsafe.Pointer(u16("DarkMode_Explorer"))), 0)
 	}
 
-	gap := dp(8)
 	bw := (cw - gap*3) / 4
-	btnCheck = child("BUTTON", "Check", bsOwnerDraw|wsTabStop, 0, margin, dp(448), bw, dp(34), idBtnCheck, hFontBtn)
-	btnRescan = child("BUTTON", "Re-scan", bsOwnerDraw|wsTabStop, 0, margin+bw+gap, dp(448), bw, dp(34), idBtnRescan, hFontBtn)
-	btnSave = child("BUTTON", "Save", bsOwnerDraw|wsTabStop, 0, margin+(bw+gap)*2, dp(448), bw, dp(34), idBtnSave, hFontBtn)
-	btnQuit = child("BUTTON", "Quit", bsOwnerDraw|wsTabStop, 0, margin+(bw+gap)*3, dp(448), cw-(bw+gap)*3, dp(34), idBtnQuit, hFontBtn)
-	lblFooter = child("STATIC", "Minimize to keep in tray. Close or Quit stops the engine.", 0, 0, margin, dp(490), cw, dp(20), 0, hFont)
+	btnCheck = child("BUTTON", "Check", bsOwnerDraw|wsTabStop, 0, margin, dp(416), bw, dp(34), idBtnCheck, hFontBtn)
+	btnRescan = child("BUTTON", "Re-scan", bsOwnerDraw|wsTabStop, 0, margin+bw+gap, dp(416), bw, dp(34), idBtnRescan, hFontBtn)
+	btnSave = child("BUTTON", "Save", bsOwnerDraw|wsTabStop, 0, margin+(bw+gap)*2, dp(416), bw, dp(34), idBtnSave, hFontBtn)
+	btnQuit = child("BUTTON", "Quit", bsOwnerDraw|wsTabStop, 0, margin+(bw+gap)*3, dp(416), cw-(bw+gap)*3, dp(34), idBtnQuit, hFontBtn)
+	lblFooter = child("STATIC", "Minimize to keep in tray. Close or Quit stops the engine.", 0, 0, margin, dp(458), cw, dp(20), 0, hFont)
 
-	setMode(getMode())
 	trayAdd()
 	if !trayAdded.Load() {
 		appendLog("Tray registration failed; minimize will stay on taskbar.")
 	}
 
-	appendLog("Ready. Pick Full Bypass (Discord + UDP) or Vanguard-Safe (No Driver), then press Start.")
+	appendLog("Ready. Start for website bypass, or click WARP Config (AmneziaWG) for Discord & games.")
 	refresh()
 
 	_, _, _ = procSetTimer.Call(mainHwnd, timerIDCompat, 3000, 0)
