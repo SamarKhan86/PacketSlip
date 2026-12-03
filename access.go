@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,10 @@ var probeTargets = []probeTarget{
 }
 
 func probeAccess(ctx context.Context, target probeTarget) probeResult {
+	return probeAccessWithProxy(ctx, target, "")
+}
+
+func probeAccessWithProxy(ctx context.Context, target probeTarget, proxyURL string) probeResult {
 	res := probeResult{
 		Name: target.Name,
 		Host: target.Host,
@@ -39,13 +44,20 @@ func probeAccess(ctx context.Context, target probeTarget) probeResult {
 	pctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 
-	if _, err := net.DefaultResolver.LookupHost(pctx, target.Host); err != nil {
-		res.Message = "DNS failed: " + err.Error()
-		return res
+	if proxyURL == "" {
+		if _, err := net.DefaultResolver.LookupHost(pctx, target.Host); err != nil {
+			res.Message = "DNS failed: " + err.Error()
+			return res
+		}
 	}
 
 	tr := &http.Transport{
 		DisableKeepAlives: true,
+	}
+	if proxyURL != "" {
+		if pu, err := url.Parse(proxyURL); err == nil {
+			tr.Proxy = http.ProxyURL(pu)
+		}
 	}
 	defer tr.CloseIdleConnections()
 
@@ -61,7 +73,7 @@ func probeAccess(ctx context.Context, target probeTarget) probeResult {
 		res.Message = "HTTPS failed: " + err.Error()
 		return res
 	}
-	req.Header.Set("User-Agent", "PacketSlip/0.6")
+	req.Header.Set("User-Agent", "PacketSlip/1.0")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -78,13 +90,17 @@ func probeAccess(ctx context.Context, target probeTarget) probeResult {
 }
 
 func checkAccess(ctx context.Context) []probeResult {
+	return checkAccessWithProxy(ctx, "")
+}
+
+func checkAccessWithProxy(ctx context.Context, proxyURL string) []probeResult {
 	results := make([]probeResult, len(probeTargets))
 	var wg sync.WaitGroup
 	for i, t := range probeTargets {
 		wg.Add(1)
 		go func(idx int, target probeTarget) {
 			defer wg.Done()
-			results[idx] = probeAccess(ctx, target)
+			results[idx] = probeAccessWithProxy(ctx, target, proxyURL)
 		}(i, t)
 	}
 	wg.Wait()
@@ -100,7 +116,121 @@ func controlOK(results []probeResult) bool {
 	return false
 }
 
-func autoAccess(ctx context.Context, alternate bool) (string, string, error) {
+func tryStrategy(ctx context.Context, st strategy, dataDir string, beforeOK int, beforeControlOK bool, directSpeed speedSample) (bool, []probeResult, int, error) {
+	runDir, err := os.MkdirTemp(dataDir, "engine-run-*")
+	if err != nil {
+		return false, nil, 0, err
+	}
+	exePath, err := extractEmbeddedEngine(st.Engine, runDir)
+	if err != nil {
+		_ = os.RemoveAll(runDir)
+		return false, nil, 0, err
+	}
+
+	setStatus("Testing " + st.Name + "...")
+	logLine("Testing " + st.Name + "...")
+	if err := beginEngine(ctx, exePath, st.Args, runDir, st.Mode == modeFull); err != nil {
+		_ = os.RemoveAll(runDir)
+		return false, nil, 0, err
+	}
+
+	select {
+	case <-ctx.Done():
+		stopForce()
+		return false, nil, 0, ctx.Err()
+	case <-time.After(1200 * time.Millisecond):
+	}
+
+	if !running() {
+		logLine("Engine exited during check (" + st.ID + "); see engine.log")
+		stopOnlyEngine()
+		return false, nil, 0, nil
+	}
+
+	if st.Mode == modeFull {
+		if procs, perr := names(ctx); perr == nil {
+			if bad, _ := incompatible(ctx, procs); bad != "" {
+				stopForce()
+				return false, nil, 0, fmt.Errorf("Direct - compatibility guard stopped engine (%s)", bad)
+			}
+		}
+	}
+
+	probeProxy := ""
+	if st.Mode == modeDriverless {
+		probeProxy = driverlessProxyURL
+	}
+
+	after := checkAccessWithProxy(ctx, probeProxy)
+	if err := ctx.Err(); err != nil {
+		stopForce()
+		return false, nil, 0, err
+	}
+
+	afterOK, _, afterText := accessSummary(after)
+	logLine(st.Name + ":\r\n" + afterText)
+
+	improved := afterOK > beforeOK
+	controlBroken := beforeControlOK && !controlOK(after)
+	if !improved || controlBroken {
+		stopOnlyEngine()
+		return false, after, 0, nil
+	}
+
+	if st.Mode == modeFull && directSpeed.OK {
+		logLine("Comparing connection performance...")
+		s1 := speedCheck(ctx)
+		logLine("Engine speed: " + s1.String())
+		if err := ctx.Err(); err != nil {
+			stopForce()
+			return false, nil, 0, err
+		}
+		if !s1.OK || s1.Mbps < directSpeed.Mbps*0.5 {
+			s2 := speedCheck(ctx)
+			logLine("Repeat engine speed: " + s2.String())
+			if err := ctx.Err(); err != nil {
+				stopForce()
+				return false, nil, 0, err
+			}
+			if !s2.OK || s2.Mbps < directSpeed.Mbps*0.5 {
+				stopOnlyEngine()
+				logLine("Performance guard rejected " + st.ID)
+				return false, after, 0, nil
+			}
+		}
+	}
+
+	return true, after, scoreResults(after), nil
+}
+
+func launchFinalStrategy(ctx context.Context, st strategy, dataDir string) error {
+	runDir, err := os.MkdirTemp(dataDir, "engine-run-*")
+	if err != nil {
+		return err
+	}
+	exePath, err := extractEmbeddedEngine(st.Engine, runDir)
+	if err != nil {
+		_ = os.RemoveAll(runDir)
+		return err
+	}
+	if err := beginEngine(ctx, exePath, st.Args, runDir, st.Mode == modeFull); err != nil {
+		_ = os.RemoveAll(runDir)
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		stopForce()
+		return ctx.Err()
+	case <-time.After(800 * time.Millisecond):
+	}
+	if !running() {
+		stopOnlyEngine()
+		return fmt.Errorf("selected engine (%s) exited immediately", st.Name)
+	}
+	return nil
+}
+
+func autoConnect(ctx context.Context, mode string, forceRescan bool) (string, string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
@@ -114,147 +244,147 @@ func autoAccess(ctx context.Context, alternate bool) (string, string, error) {
 	logLine(beforeText)
 
 	if beforeOK == len(before) {
-		msg := "DIRECT - all tested HTTPS endpoints returned 2xx\r\nNo website engine needed for tested endpoints. Native app connectivity remains unverified."
+		msg := "DIRECT - all tested HTTPS endpoints returned 2xx\r\nNo bypass engine needed for tested endpoints."
 		return "direct", msg, nil
 	}
 
-	procs, err := names(ctx)
-	if err == nil {
-		if bad, why := incompatible(ctx, procs); bad != "" {
-			return "", "", fmt.Errorf("%s is active; use direct mode (%s)", bad, why)
-		}
-		if procs["goodbyedpi.exe"] && !running() {
-			return "", "", fmt.Errorf("Another GoodbyeDPI process is running. Close it separately.")
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return "", "", err
-	}
-
-	logLine("Checking optional speed baseline...")
-	directSpeed := speedCheck(ctx)
-	if err := ctx.Err(); err != nil {
-		return "", "", err
-	}
-	logLine("Direct speed: " + directSpeed.String())
-	if !directSpeed.OK {
-		logLine("Speed sample unavailable; continuing connection checks.")
-	}
-
-	logLine("Preparing verified official engine...")
-	dataDir := appDataDir()
-	zipBytes, err := fetchArchive(ctx, dataDir)
-	if err != nil {
-		return "", "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", "", err
-	}
-
-	presets := []struct {
-		label string
-		flag  string
-	}{
-		{label: "Preset: Recommended (-9)", flag: "-9"},
-		{label: "Preset: Alternate (-5)", flag: "-5"},
-	}
-	if alternate {
-		presets[0], presets[1] = presets[1], presets[0]
-	}
-
-	beforeControlOK := controlOK(before)
-
-	for _, preset := range presets {
-		if err := ctx.Err(); err != nil {
-			return "", "", err
-		}
-
-		runDir, err := os.MkdirTemp(dataDir, "engine-run-*")
-		if err != nil {
-			return "", "", err
-		}
-		exePath, err := unpackEngine(zipBytes, runDir)
-		if err != nil {
-			_ = os.RemoveAll(runDir)
-			return "", "", err
-		}
-
-		logLine("Testing website engine (" + preset.label + ")...")
-		if err := begin(ctx, exePath, []string{preset.flag}, runDir); err != nil {
-			_ = os.RemoveAll(runDir)
-			return "", "", err
-		}
-
-		select {
-		case <-ctx.Done():
-			stopForce()
-			return "", "", ctx.Err()
-		case <-time.After(1500 * time.Millisecond):
-		}
-
-		if !running() {
-			logLine("engine exited during checks; see engine.log")
-			stopOnlyEngine()
-			continue
-		}
-
-		if procs, perr := names(ctx); perr == nil {
-			if bad, _ := incompatible(ctx, procs); bad != "" {
-				stopForce()
-				return "", "", fmt.Errorf("Direct - compatibility guard stopped engine (%s)", bad)
+	if mode == modeFull {
+		if procs, err := names(ctx); err == nil {
+			if bad, why := incompatible(ctx, procs); bad != "" {
+				return "", "", fmt.Errorf("%s is active; switch to Vanguard-Safe mode or Direct (%s)", bad, why)
+			}
+			if (procs["goodbyedpi.exe"] || procs["winws.exe"]) && !running() {
+				return "", "", fmt.Errorf("Another DPI engine process is running. Close it separately.")
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 
-		logLine("RECHECK")
-		after := checkAccess(ctx)
+	var directSpeed speedSample
+	if mode == modeFull {
+		logLine("Checking optional speed baseline...")
+		directSpeed = speedCheck(ctx)
 		if err := ctx.Err(); err != nil {
-			stopForce()
 			return "", "", err
 		}
-		afterOK, _, afterText := accessSummary(after)
-		logLine(afterText)
-
-		improved := afterOK > beforeOK
-		controlBroken := beforeControlOK && !controlOK(after)
-		if !improved || controlBroken {
-			stopOnlyEngine()
-			logLine("NO VERIFIED IMPROVEMENT - engine stopped")
-			continue
+		logLine("Direct speed: " + directSpeed.String())
+		if !directSpeed.OK {
+			logLine("Speed sample unavailable; continuing connection checks.")
 		}
+	}
 
-		if directSpeed.OK {
-			logLine("Comparing connection performance...")
-			s1 := speedCheck(ctx)
-			logLine("Engine speed: " + s1.String())
-			if err := ctx.Err(); err != nil {
-				stopForce()
+	dataDir := appDataDir()
+	beforeControlOK := controlOK(before)
+	cfg := loadConfig()
+
+	if !forceRescan {
+		savedID := cfg.FullStrategyID
+		if mode == modeDriverless {
+			savedID = cfg.DriverlessStrategyID
+		}
+		if saved, ok := findStrategyByID(mode, savedID); ok {
+			logLine("Trying saved strategy: " + saved.Name)
+			okRun, after, _, err := tryStrategy(ctx, saved, dataDir, beforeOK, beforeControlOK, directSpeed)
+			if err != nil {
 				return "", "", err
 			}
-			if !s1.OK || s1.Mbps < directSpeed.Mbps*0.5 {
-				s2 := speedCheck(ctx)
-				logLine("Repeat engine speed: " + s2.String())
-				if err := ctx.Err(); err != nil {
-					stopForce()
-					return "", "", err
+			if okRun {
+				if mode == modeDriverless {
+					if err := enableSystemProxy(driverlessProxyAddr); err != nil {
+						stopForce()
+						return "", "", err
+					}
 				}
-				if !s2.OK || s2.Mbps < directSpeed.Mbps*0.5 {
-					stopForce()
-					return "", "", fmt.Errorf("Direct - performance guard stopped engine (Measured slowdown or sample failure; engine stopped.)")
+				afterOK := 0
+				for _, r := range after {
+					if r.OK {
+						afterOK++
+					}
 				}
+				cfg.LastMode = mode
+				_ = saveConfig(cfg)
+				status := fmt.Sprintf("RUNNING (%s) - %d/%d HTTPS OK", saved.Name, afterOK, len(after))
+				return saved.Name, status, nil
 			}
-		} else {
-			logLine("Speed sample unavailable. Speed comparison skipped; HTTPS and compatibility guards remain active.")
+			logLine("Saved strategy did not improve access; scanning all strategies...")
 		}
-
-		status := fmt.Sprintf("RUNNING - %d/%d HTTPS OK (native apps unverified)", afterOK, len(after))
-		if !directSpeed.OK {
-			status += " (speed unverified)"
-		}
-		return preset.label, status, nil
 	}
 
-	stopForce()
-	return "", "", fmt.Errorf("No verified improvement or a previously working control failed. Engine stopped. Native app ports may need network administrator approval.")
+	var bestStrategy *strategy
+	var bestResults []probeResult
+	bestScore := -1
+	bestRunning := false
+
+	for _, cand := range strategiesForMode(mode) {
+		if err := ctx.Err(); err != nil {
+			stopForce()
+			return "", "", err
+		}
+		okRun, after, sc, err := tryStrategy(ctx, cand, dataDir, beforeOK, beforeControlOK, directSpeed)
+		if err != nil {
+			return "", "", err
+		}
+		if !okRun {
+			continue
+		}
+		afterOK := 0
+		for _, r := range after {
+			if r.OK {
+				afterOK++
+			}
+		}
+		if sc > bestScore {
+			copySt := cand
+			bestStrategy = &copySt
+			bestResults = after
+			bestScore = sc
+		}
+		if afterOK == len(after) {
+			bestRunning = true
+			break
+		}
+		stopOnlyEngine()
+	}
+
+	if bestStrategy == nil {
+		stopForce()
+		return "", "", fmt.Errorf("No strategy improved HTTPS access without breaking Google control.")
+	}
+
+	if !bestRunning {
+		setStatus("Activating " + bestStrategy.Name + "...")
+		logLine("Activating best strategy: " + bestStrategy.Name)
+		if err := launchFinalStrategy(ctx, *bestStrategy, dataDir); err != nil {
+			stopForce()
+			return "", "", err
+		}
+	}
+
+	if mode == modeDriverless {
+		if err := enableSystemProxy(driverlessProxyAddr); err != nil {
+			stopForce()
+			return "", "", err
+		}
+	}
+
+	if mode == modeDriverless {
+		cfg.DriverlessStrategyID = bestStrategy.ID
+	} else {
+		cfg.FullStrategyID = bestStrategy.ID
+	}
+	cfg.LastMode = mode
+	_ = saveConfig(cfg)
+
+	afterOK := 0
+	for _, r := range bestResults {
+		if r.OK {
+			afterOK++
+		}
+	}
+	status := fmt.Sprintf("RUNNING (%s) - %d/%d HTTPS OK", bestStrategy.Name, afterOK, len(bestResults))
+	return bestStrategy.Name, status, nil
 }
 
 func appDataDir() string {

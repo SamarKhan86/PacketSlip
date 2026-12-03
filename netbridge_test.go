@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -124,5 +126,59 @@ func TestWarpStatusIncompatible(t *testing.T) {
 		if got != tc.want {
 			t.Fatalf("warpStatusIncompatible(%q) = %q, want %q", tc.status, got, tc.want)
 		}
+	}
+}
+
+func TestExtractEmbeddedEngines(t *testing.T) {
+	engines := map[string][]string{
+		"goodbyedpi": {"goodbyedpi.exe", "WinDivert.dll", "WinDivert64.sys"},
+		"zapret":     {"winws.exe", "cygwin1.dll", "WinDivert.dll", "WinDivert64.sys"},
+		"byedpi":     {"ciadpi.exe"},
+	}
+	for eng, files := range engines {
+		dir := filepath.Join(t.TempDir(), eng)
+		exePath, err := extractEmbeddedEngine(eng, dir)
+		if err != nil {
+			t.Fatalf("extractEmbeddedEngine(%s) failed: %v", eng, err)
+		}
+		if _, err := os.Stat(exePath); err != nil {
+			t.Fatalf("main exe missing for %s: %v", eng, err)
+		}
+		for _, f := range files {
+			info, err := os.Stat(filepath.Join(dir, f))
+			if err != nil || info.Size() == 0 {
+				t.Fatalf("expected non-empty embedded file %s/%s (err=%v)", eng, f, err)
+			}
+		}
+	}
+}
+
+func TestScoreResults(t *testing.T) {
+	steamReddit := []probeResult{
+		{Host: "store.steampowered.com", OK: true},
+		{Host: "www.reddit.com", OK: true},
+	}
+	discordRiot := []probeResult{
+		{Host: "discord.com", OK: true},
+		{Host: "auth.riotgames.com", OK: true},
+	}
+	if scoreResults(discordRiot) <= scoreResults(steamReddit) {
+		t.Fatalf("expected Discord+Riot score (%d) > Steam+Reddit score (%d)", scoreResults(discordRiot), scoreResults(steamReddit))
+	}
+}
+
+func TestConfigRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	want := appConfig{
+		FullStrategyID:       "zapret-discord-1",
+		DriverlessStrategyID: "byedpi-split",
+		LastMode:             modeDriverless,
+	}
+	if err := saveConfigTo(path, want); err != nil {
+		t.Fatalf("saveConfigTo failed: %v", err)
+	}
+	got := loadConfigFrom(path)
+	if got != want {
+		t.Fatalf("loadConfigFrom = %+v, want %+v", got, want)
 	}
 }
