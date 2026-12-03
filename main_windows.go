@@ -139,7 +139,8 @@ const (
 	ofnPathMustExist = 0x00000800
 	ofnNoChangeDir   = 0x00000008
 
-	timerIDCompat = 1
+	timerIDCompat    = 1
+	timerIDWarpCheck = 2
 
 	idBtnStart    = 101
 	idBtnDirect   = 102
@@ -398,6 +399,11 @@ var (
 	engineDone   chan struct{}
 	engineRunDir string
 	engineLogF   *os.File
+
+	warpWatchMu   sync.Mutex
+	warpCheckBusy bool
+	warpFailCount int
+	warpAlertedEP string
 )
 
 func init() {
@@ -1093,6 +1099,7 @@ func quit() {
 
 		if mainHwnd != 0 {
 			_, _, _ = procKillTimer.Call(mainHwnd, timerIDCompat)
+			_, _, _ = procKillTimer.Call(mainHwnd, timerIDWarpCheck)
 		}
 		trayDelete()
 		restoreSystemProxy()
@@ -1171,6 +1178,27 @@ func startConnect(forceRescan bool) {
 	})
 }
 
+func promptWarpRescan(ep string) {
+	if quitting.Load() {
+		return
+	}
+	warpWatchMu.Lock()
+	already := warpAlertedEP == ep
+	warpAlertedEP = ep
+	warpWatchMu.Unlock()
+	if already {
+		return
+	}
+
+	show()
+	appendLog("WARP endpoint " + ep + " is no longer responding (likely blocked by firewall).")
+	set(lblStatus, "WARP endpoint blocked - re-scan needed")
+	refresh()
+	if confirm("Your saved WARP endpoint (" + ep + ") is no longer responding — the firewall may have blocked this port.\n\nScan for a new working endpoint and regenerate packetslip-warp.conf now?") {
+		action(idBtnWarpCfg)
+	}
+}
+
 func action(id int) {
 	switch id {
 	case idBtnModeFull:
@@ -1216,6 +1244,13 @@ func action(id int) {
 			if err != nil {
 				return "", "", err
 			}
+			cfg := loadConfig()
+			cfg.LastWarpEndpoint = best.Endpoint
+			_ = saveConfig(cfg)
+			warpWatchMu.Lock()
+			warpFailCount = 0
+			warpAlertedEP = ""
+			warpWatchMu.Unlock()
 			var sb strings.Builder
 			sb.WriteString("Found responsive WARP endpoints:\r\n")
 			for i, ep := range endpoints {
@@ -1234,6 +1269,24 @@ func action(id int) {
 			}
 			results := checkAccessWithProxy(ctx, proxyURL)
 			okCount, _, summary := accessSummary(results)
+
+			cfg := loadConfig()
+			if cfg.LastWarpEndpoint != "" {
+				if id, _, ok := loadCachedWarpIdentity(); ok {
+					if rtt, wok := checkWarpEndpoint(ctx, cfg.LastWarpEndpoint, id.PrivateKey); wok {
+						warpWatchMu.Lock()
+						warpFailCount = 0
+						warpAlertedEP = ""
+						warpWatchMu.Unlock()
+						summary += fmt.Sprintf("\r\nWARP endpoint (%s): OK (%d ms)", cfg.LastWarpEndpoint, rtt.Milliseconds())
+					} else {
+						summary += fmt.Sprintf("\r\nWARP endpoint (%s): BLOCKED / UNREACHABLE", cfg.LastWarpEndpoint)
+						ep := cfg.LastWarpEndpoint
+						ui(func() { promptWarpRescan(ep) })
+					}
+				}
+			}
+
 			if running() {
 				return fmt.Sprintf("RUNNING - %d/%d HTTPS OK", okCount, len(results)), summary, nil
 			}
@@ -1349,7 +1402,7 @@ func statusColor() uintptr {
 		return colDotOk
 	case strings.HasPrefix(s, "testing"), strings.HasPrefix(s, "checking"), strings.HasPrefix(s, "stopping"), strings.HasPrefix(s, "switching"), strings.HasPrefix(s, "flushing"), strings.HasPrefix(s, "activating"), strings.HasPrefix(s, "re-scanning"), strings.HasPrefix(s, "scanning"):
 		return colDotWarn
-	case strings.Contains(s, "error"), strings.Contains(s, "failed"), strings.Contains(s, "mismatch"), strings.Contains(s, "active; use direct"):
+	case strings.Contains(s, "error"), strings.Contains(s, "failed"), strings.Contains(s, "mismatch"), strings.Contains(s, "active; use direct"), strings.Contains(s, "blocked"):
 		return colDotErr
 	default:
 		return colDotIdle
@@ -1544,6 +1597,43 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 					})
 				}
 			}()
+		}
+		if wParam == timerIDWarpCheck && !jobBusy() && !quitting.Load() {
+			cfg := loadConfig()
+			ep := cfg.LastWarpEndpoint
+			if ep != "" {
+				if id, _, ok := loadCachedWarpIdentity(); ok {
+					warpWatchMu.Lock()
+					busy := warpCheckBusy || warpAlertedEP == ep
+					if !busy {
+						warpCheckBusy = true
+					}
+					warpWatchMu.Unlock()
+					if !busy {
+						go func(targetEP, privKey string) {
+							defer func() {
+								warpWatchMu.Lock()
+								warpCheckBusy = false
+								warpWatchMu.Unlock()
+							}()
+							_, wok := checkWarpEndpoint(appCtx, targetEP, privKey)
+							if wok {
+								warpWatchMu.Lock()
+								warpFailCount = 0
+								warpWatchMu.Unlock()
+								return
+							}
+							warpWatchMu.Lock()
+							warpFailCount++
+							fails := warpFailCount
+							warpWatchMu.Unlock()
+							if fails >= 2 && !quitting.Load() {
+								ui(func() { promptWarpRescan(targetEP) })
+							}
+						}(ep, id.PrivateKey)
+					}
+				}
+			}
 		}
 		return 0
 
@@ -1756,6 +1846,7 @@ func main() {
 	refresh()
 
 	_, _, _ = procSetTimer.Call(mainHwnd, timerIDCompat, 3000, 0)
+	_, _, _ = procSetTimer.Call(mainHwnd, timerIDWarpCheck, 30000, 0)
 
 	if startImmediately {
 		startConnect(forceRescan)
