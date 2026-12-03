@@ -59,6 +59,12 @@ func TestStructSizes(t *testing.T) {
 	if got := unsafe.Sizeof(notifyIconDataW{}); got != 976 {
 		t.Fatalf("notifyIconDataW size = %d, want 976", got)
 	}
+	if got := unsafe.Sizeof(drawItemStruct{}); got != 64 {
+		t.Fatalf("drawItemStruct size = %d, want 64", got)
+	}
+	if got := unsafe.Sizeof(paintStruct{}); got != 72 {
+		t.Fatalf("paintStruct size = %d, want 72", got)
+	}
 }
 
 func TestJobObjectKillsChildImmediately(t *testing.T) {

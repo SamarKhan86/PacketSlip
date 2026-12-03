@@ -38,6 +38,7 @@ const (
 
 	bsPushButton    = 0x00000000
 	bsDefPushButton = 0x00000001
+	bsOwnerDraw     = 0x0000000B
 	esMultiline     = 0x0004
 	esAutoVScroll   = 0x0040
 	esReadOnly      = 0x0800
@@ -46,19 +47,61 @@ const (
 	emReplaceSel  = 0x00C2
 	emScrollCaret = 0x00B7
 
-	wmCreate    = 0x0001
-	wmDestroy   = 0x0002
-	wmSize      = 0x0005
-	wmClose     = 0x0010
-	wmQuit      = 0x0012
-	wmSetFont   = 0x0030
-	wmCommand   = 0x0111
-	wmTimer     = 0x0113
-	wmLButtonUp = 0x0202
-	wmLButtonDb = 0x0203
-	wmRButtonUp = 0x0205
-	wmAppTray   = 0x8001
-	wmAppUI     = 0x8002
+	wmCreate         = 0x0001
+	wmDestroy        = 0x0002
+	wmSize           = 0x0005
+	wmPaint          = 0x000F
+	wmClose          = 0x0010
+	wmQuit           = 0x0012
+	wmDrawItem       = 0x002B
+	wmSetFont        = 0x0030
+	wmCommand        = 0x0111
+	wmTimer          = 0x0113
+	wmCtlColorStatic = 0x0138
+	wmLButtonUp      = 0x0202
+	wmLButtonDb      = 0x0203
+	wmRButtonUp      = 0x0205
+	wmAppTray        = 0x8001
+	wmAppUI          = 0x8002
+
+	odsSelected = 0x0001
+	odsDisabled = 0x0004
+
+	dtCenter     = 0x0001
+	dtVCenter    = 0x0004
+	dtSingleLine = 0x0020
+
+	transparentBk = 1
+	opaqueBk      = 2
+
+	dwmwaUseImmersiveDarkMode   = 20
+	dwmwaWindowCornerPreference = 33
+	dwmwaCaptionColor           = 35
+	dwmwcpRound                 = 2
+
+	colBg      = 0x001B1613 // #13161B
+	colSurface = 0x0028201B // #1B2028
+	colBorder  = 0x0040332B // #2B3340
+	colText    = 0x00FAF6F3 // #F3F6FA
+	colMuted   = 0x00B8A394 // #94A3B8
+	colLogText = 0x00EEE4DC // #DCE4EE
+	colBlue    = 0x00EB6325 // #2563EB
+	colBluePr  = 0x00D84E1D // #1D4ED8
+	colBlueDis = 0x005F3A1E // #1E3A5F
+	colRed     = 0x002626DC // #DC2626
+	colRedPr   = 0x001C1CB9 // #B91C1C
+	colSecBg   = 0x00352A23 // #232A35
+	colSecPr   = 0x0029201A // #1A2029
+	colSecBdr  = 0x00554133 // #334155
+	colSecDis  = 0x00251F1A // #1A1F25
+	colQuitBg  = 0x00211D2B // #2B1D21
+	colQuitPr  = 0x0029223D // #3D2229
+	colQuitBdr = 0x00352B5C // #5C2B35
+	colQuitTxt = 0x00A5A5FC // #FCA5A5
+	colDotOk   = 0x005EC522 // #22C55E
+	colDotWarn = 0x000B9EF5 // #F59E0B
+	colDotErr  = 0x004444EF // #EF4444
+	colDotIdle = 0x008B7464 // #64748B
 
 	sizeMinimized = 1
 
@@ -123,37 +166,48 @@ var (
 	modShell32  = syscall.NewLazyDLL("shell32.dll")
 	modComdlg32 = syscall.NewLazyDLL("comdlg32.dll")
 	modGdi32    = syscall.NewLazyDLL("gdi32.dll")
+	modDwmapi   = syscall.NewLazyDLL("dwmapi.dll")
+	modUxtheme  = syscall.NewLazyDLL("uxtheme.dll")
 
-	procGetModuleHandleW       = modKernel32.NewProc("GetModuleHandleW")
-	procGetCurrentThreadId     = modKernel32.NewProc("GetCurrentThreadId")
-	procRegisterClassExW       = modUser32.NewProc("RegisterClassExW")
-	procCreateWindowExW        = modUser32.NewProc("CreateWindowExW")
-	procDefWindowProcW         = modUser32.NewProc("DefWindowProcW")
-	procGetMessageW            = modUser32.NewProc("GetMessageW")
-	procTranslateMessage       = modUser32.NewProc("TranslateMessage")
-	procDispatchMessageW       = modUser32.NewProc("DispatchMessageW")
-	procPostMessageW           = modUser32.NewProc("PostMessageW")
-	procSendMessageW           = modUser32.NewProc("SendMessageW")
-	procPostQuitMessage        = modUser32.NewProc("PostQuitMessage")
-	procDestroyWindow          = modUser32.NewProc("DestroyWindow")
-	procShowWindow             = modUser32.NewProc("ShowWindow")
-	procSetForegroundWindow    = modUser32.NewProc("SetForegroundWindow")
-	procFindWindowW            = modUser32.NewProc("FindWindowW")
-	procSetWindowTextW         = modUser32.NewProc("SetWindowTextW")
-	procGetWindowTextLengthW   = modUser32.NewProc("GetWindowTextLengthW")
-	procGetWindowTextW         = modUser32.NewProc("GetWindowTextW")
-	procEnableWindow           = modUser32.NewProc("EnableWindow")
-	procLoadIconW              = modUser32.NewProc("LoadIconW")
-	procLoadCursorW            = modUser32.NewProc("LoadCursorW")
-	procMessageBoxW            = modUser32.NewProc("MessageBoxW")
-	procCreatePopupMenu        = modUser32.NewProc("CreatePopupMenu")
-	procAppendMenuW            = modUser32.NewProc("AppendMenuW")
-	procTrackPopupMenu         = modUser32.NewProc("TrackPopupMenu")
-	procDestroyMenu            = modUser32.NewProc("DestroyMenu")
-	procGetCursorPos           = modUser32.NewProc("GetCursorPos")
-	procSetTimer               = modUser32.NewProc("SetTimer")
-	procKillTimer              = modUser32.NewProc("KillTimer")
-	procRegisterWindowMessageW = modUser32.NewProc("RegisterWindowMessageW")
+	procGetModuleHandleW          = modKernel32.NewProc("GetModuleHandleW")
+	procGetCurrentThreadId        = modKernel32.NewProc("GetCurrentThreadId")
+	procRegisterClassExW          = modUser32.NewProc("RegisterClassExW")
+	procCreateWindowExW           = modUser32.NewProc("CreateWindowExW")
+	procDefWindowProcW            = modUser32.NewProc("DefWindowProcW")
+	procGetMessageW               = modUser32.NewProc("GetMessageW")
+	procTranslateMessage          = modUser32.NewProc("TranslateMessage")
+	procDispatchMessageW          = modUser32.NewProc("DispatchMessageW")
+	procPostMessageW              = modUser32.NewProc("PostMessageW")
+	procSendMessageW              = modUser32.NewProc("SendMessageW")
+	procPostQuitMessage           = modUser32.NewProc("PostQuitMessage")
+	procDestroyWindow             = modUser32.NewProc("DestroyWindow")
+	procShowWindow                = modUser32.NewProc("ShowWindow")
+	procSetForegroundWindow       = modUser32.NewProc("SetForegroundWindow")
+	procFindWindowW               = modUser32.NewProc("FindWindowW")
+	procSetWindowTextW            = modUser32.NewProc("SetWindowTextW")
+	procGetWindowTextLengthW      = modUser32.NewProc("GetWindowTextLengthW")
+	procGetWindowTextW            = modUser32.NewProc("GetWindowTextW")
+	procEnableWindow              = modUser32.NewProc("EnableWindow")
+	procLoadIconW                 = modUser32.NewProc("LoadIconW")
+	procLoadCursorW               = modUser32.NewProc("LoadCursorW")
+	procMessageBoxW               = modUser32.NewProc("MessageBoxW")
+	procCreatePopupMenu           = modUser32.NewProc("CreatePopupMenu")
+	procAppendMenuW               = modUser32.NewProc("AppendMenuW")
+	procTrackPopupMenu            = modUser32.NewProc("TrackPopupMenu")
+	procDestroyMenu               = modUser32.NewProc("DestroyMenu")
+	procGetCursorPos              = modUser32.NewProc("GetCursorPos")
+	procSetTimer                  = modUser32.NewProc("SetTimer")
+	procKillTimer                 = modUser32.NewProc("KillTimer")
+	procRegisterWindowMessageW    = modUser32.NewProc("RegisterWindowMessageW")
+	procBeginPaint                = modUser32.NewProc("BeginPaint")
+	procEndPaint                  = modUser32.NewProc("EndPaint")
+	procFillRect                  = modUser32.NewProc("FillRect")
+	procDrawTextW                 = modUser32.NewProc("DrawTextW")
+	procInvalidateRect            = modUser32.NewProc("InvalidateRect")
+	procGetClientRect             = modUser32.NewProc("GetClientRect")
+	procSetProcessDPIAware        = modUser32.NewProc("SetProcessDPIAware")
+	procSetProcessDpiAwarenessCtx = modUser32.NewProc("SetProcessDpiAwarenessContext")
+	procGetDpiForSystem           = modUser32.NewProc("GetDpiForSystem")
 
 	procShellNotifyIconW = modShell32.NewProc("Shell_NotifyIconW")
 	procShellExecuteW    = modShell32.NewProc("ShellExecuteW")
@@ -161,13 +215,53 @@ var (
 
 	procGetOpenFileNameW = modComdlg32.NewProc("GetOpenFileNameW")
 
-	procCreateFontW    = modGdi32.NewProc("CreateFontW")
-	procGetStockObject = modGdi32.NewProc("GetStockObject")
+	procCreateFontW      = modGdi32.NewProc("CreateFontW")
+	procGetStockObject   = modGdi32.NewProc("GetStockObject")
+	procCreateSolidBrush = modGdi32.NewProc("CreateSolidBrush")
+	procCreatePen        = modGdi32.NewProc("CreatePen")
+	procSelectObject     = modGdi32.NewProc("SelectObject")
+	procDeleteObject     = modGdi32.NewProc("DeleteObject")
+	procSetTextColor     = modGdi32.NewProc("SetTextColor")
+	procSetBkColor       = modGdi32.NewProc("SetBkColor")
+	procSetBkMode        = modGdi32.NewProc("SetBkMode")
+	procRoundRect        = modGdi32.NewProc("RoundRect")
+	procEllipse          = modGdi32.NewProc("Ellipse")
+
+	procDwmSetWindowAttribute = modDwmapi.NewProc("DwmSetWindowAttribute")
+	procSetWindowTheme        = modUxtheme.NewProc("SetWindowTheme")
 )
 
 type point struct {
 	X int32
 	Y int32
+}
+
+type rect struct {
+	Left   int32
+	Top    int32
+	Right  int32
+	Bottom int32
+}
+
+type paintStruct struct {
+	Hdc         uintptr
+	FErase      int32
+	RcPaint     rect
+	FRestore    int32
+	FIncUpdate  int32
+	RgbReserved [32]byte
+}
+
+type drawItemStruct struct {
+	CtlType    uint32
+	CtlID      uint32
+	ItemID     uint32
+	ItemAction uint32
+	ItemState  uint32
+	HwndItem   uintptr
+	Hdc        uintptr
+	RcItem     rect
+	ItemData   uintptr
 }
 
 type wndClassExW struct {
@@ -247,14 +341,28 @@ var (
 	hInst     uintptr
 	hFont     uintptr
 	hFontBold uintptr
+	hFontBtn  uintptr
+	hFontMono uintptr
 
-	lblStatus uintptr
-	btnStart  uintptr
-	btnDirect uintptr
-	btnCheck  uintptr
-	btnSave   uintptr
-	btnQuit   uintptr
-	editLog   uintptr
+	brushBg      uintptr
+	brushSurface uintptr
+	penBorder    uintptr
+	dpi          int32 = 96
+	statusStr          = "Direct - no network changes"
+
+	lblTitle    uintptr
+	lblSub      uintptr
+	lblStatus   uintptr
+	lblInfo     uintptr
+	lblFooter   uintptr
+	btnStart    uintptr
+	btnDirect   uintptr
+	btnCheck    uintptr
+	btnSave     uintptr
+	btnQuit     uintptr
+	editLog     uintptr
+	logCardRect rect
+	dotRect     rect
 
 	trayAdded    atomic.Bool
 	wmTaskbarCrt uint32
@@ -339,11 +447,24 @@ func drainUI() {
 	}
 }
 
+func dp(px int32) int32 {
+	if dpi <= 0 {
+		return px
+	}
+	return (px * dpi) / 96
+}
+
 func set(hwnd uintptr, text string) {
 	if hwnd == 0 {
 		return
 	}
 	_, _, _ = procSetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))))
+	if hwnd == lblStatus {
+		statusStr = text
+		_, _, _ = procInvalidateRect.Call(mainHwnd, 0, 1)
+	} else {
+		_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
+	}
 }
 
 func enable(hwnd uintptr, on bool) {
@@ -355,6 +476,7 @@ func enable(hwnd uintptr, on bool) {
 		b = 1
 	}
 	_, _, _ = procEnableWindow.Call(hwnd, b)
+	_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
 }
 
 func appendLog(text string) {
@@ -1082,6 +1204,88 @@ func menu() {
 	}
 }
 
+func statusColor() uintptr {
+	s := strings.ToLower(statusStr)
+	switch {
+	case strings.HasPrefix(s, "running"):
+		return colDotOk
+	case strings.HasPrefix(s, "testing"), strings.HasPrefix(s, "checking"), strings.HasPrefix(s, "stopping"), strings.HasPrefix(s, "switching"), strings.HasPrefix(s, "flushing"):
+		return colDotWarn
+	case strings.Contains(s, "error"), strings.Contains(s, "failed"), strings.Contains(s, "mismatch"), strings.Contains(s, "active; use direct"):
+		return colDotErr
+	default:
+		return colDotIdle
+	}
+}
+
+func drawButton(dis *drawItemStruct) {
+	if dis == nil || dis.Hdc == 0 {
+		return
+	}
+	hdc := dis.Hdc
+	rc := dis.RcItem
+
+	_, _, _ = procFillRect.Call(hdc, uintptr(unsafe.Pointer(&rc)), brushBg)
+
+	pressed := dis.ItemState&odsSelected != 0
+	disabled := dis.ItemState&odsDisabled != 0
+
+	var bgCol, bdrCol, txtCol uintptr
+	switch dis.CtlID {
+	case idBtnStart:
+		if running() {
+			bgCol, bdrCol, txtCol = colRed, colRed, colText
+			if pressed {
+				bgCol, bdrCol = colRedPr, colRedPr
+			}
+		} else {
+			bgCol, bdrCol, txtCol = colBlue, colBlue, colText
+			if pressed {
+				bgCol, bdrCol = colBluePr, colBluePr
+			}
+		}
+		if disabled {
+			bgCol, bdrCol, txtCol = colBlueDis, colBlueDis, colMuted
+		}
+	case idBtnQuit:
+		bgCol, bdrCol, txtCol = colQuitBg, colQuitBdr, colQuitTxt
+		if pressed {
+			bgCol = colQuitPr
+		}
+	default:
+		bgCol, bdrCol, txtCol = colSecBg, colSecBdr, colText
+		if pressed {
+			bgCol = colSecPr
+		}
+		if disabled {
+			bgCol, bdrCol, txtCol = colSecDis, colBorder, colMuted
+		}
+	}
+
+	br, _, _ := procCreateSolidBrush.Call(bgCol)
+	pen, _, _ := procCreatePen.Call(0, 1, bdrCol)
+	oldBr, _, _ := procSelectObject.Call(hdc, br)
+	oldPen, _, _ := procSelectObject.Call(hdc, pen)
+	r := dp(10)
+	_, _, _ = procRoundRect.Call(hdc, uintptr(rc.Left), uintptr(rc.Top), uintptr(rc.Right), uintptr(rc.Bottom), uintptr(r), uintptr(r))
+	_, _, _ = procSelectObject.Call(hdc, oldBr)
+	_, _, _ = procSelectObject.Call(hdc, oldPen)
+	_, _, _ = procDeleteObject.Call(br)
+	_, _, _ = procDeleteObject.Call(pen)
+
+	n, _, _ := procGetWindowTextLengthW.Call(dis.HwndItem)
+	buf := make([]uint16, n+2)
+	_, _, _ = procGetWindowTextW.Call(dis.HwndItem, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+
+	_, _, _ = procSetBkMode.Call(hdc, transparentBk)
+	_, _, _ = procSetTextColor.Call(hdc, txtCol)
+	oldFont, _, _ := procSelectObject.Call(hdc, hFontBtn)
+	_, _, _ = procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&buf[0])), uintptr(^uint32(0)), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine)
+	if oldFont != 0 {
+		_, _, _ = procSelectObject.Call(hdc, oldFont)
+	}
+}
+
 func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 	m := uint32(msg)
 	if wmTaskbarCrt != 0 && m == wmTaskbarCrt {
@@ -1106,6 +1310,57 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 	case wmCommand:
 		id := int(wParam & 0xFFFF)
 		action(id)
+		return 0
+
+	case wmDrawItem:
+		if lParam != 0 {
+			drawButton((*drawItemStruct)(unsafe.Pointer(lParam)))
+			return 1
+		}
+
+	case wmCtlColorStatic:
+		hdc := wParam
+		ctrl := lParam
+		if ctrl == editLog {
+			_, _, _ = procSetTextColor.Call(hdc, colLogText)
+			_, _, _ = procSetBkColor.Call(hdc, colSurface)
+			return brushSurface
+		}
+		_, _, _ = procSetBkMode.Call(hdc, transparentBk)
+		switch ctrl {
+		case lblTitle:
+			_, _, _ = procSetTextColor.Call(hdc, colText)
+		case lblStatus:
+			_, _, _ = procSetTextColor.Call(hdc, colText)
+		default:
+			_, _, _ = procSetTextColor.Call(hdc, colMuted)
+		}
+		return brushBg
+
+	case wmPaint:
+		var ps paintStruct
+		hdc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		if hdc != 0 {
+			oldBr, _, _ := procSelectObject.Call(hdc, brushSurface)
+			oldPen, _, _ := procSelectObject.Call(hdc, penBorder)
+			r := dp(10)
+			_, _, _ = procRoundRect.Call(hdc, uintptr(logCardRect.Left), uintptr(logCardRect.Top), uintptr(logCardRect.Right), uintptr(logCardRect.Bottom), uintptr(r), uintptr(r))
+			_, _, _ = procSelectObject.Call(hdc, oldBr)
+			_, _, _ = procSelectObject.Call(hdc, oldPen)
+
+			dCol := statusColor()
+			dBr, _, _ := procCreateSolidBrush.Call(dCol)
+			dPen, _, _ := procCreatePen.Call(0, 1, dCol)
+			oldDBr, _, _ := procSelectObject.Call(hdc, dBr)
+			oldDPen, _, _ := procSelectObject.Call(hdc, dPen)
+			_, _, _ = procEllipse.Call(hdc, uintptr(dotRect.Left), uintptr(dotRect.Top), uintptr(dotRect.Right), uintptr(dotRect.Bottom))
+			_, _, _ = procSelectObject.Call(hdc, oldDBr)
+			_, _, _ = procSelectObject.Call(hdc, oldDPen)
+			_, _, _ = procDeleteObject.Call(dBr)
+			_, _, _ = procDeleteObject.Call(dPen)
+
+			_, _, _ = procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		}
 		return 0
 
 	case wmTimer:
@@ -1166,6 +1421,17 @@ func main() {
 	runtime.LockOSThread()
 	uiThread = currentThreadID()
 
+	if procSetProcessDpiAwarenessCtx.Find() == nil {
+		_, _, _ = procSetProcessDpiAwarenessCtx.Call(^uintptr(3))
+	} else if procSetProcessDPIAware.Find() == nil {
+		_, _, _ = procSetProcessDPIAware.Call()
+	}
+	if procGetDpiForSystem.Find() == nil {
+		if d, _, _ := procGetDpiForSystem.Call(); d >= 96 {
+			dpi = int32(d)
+		}
+	}
+
 	startImmediately := false
 	for _, arg := range os.Args[1:] {
 		switch arg {
@@ -1193,13 +1459,17 @@ func main() {
 	wmMsg, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(u16("TaskbarCreated"))))
 	wmTaskbarCrt = uint32(wmMsg)
 
+	brushBg, _, _ = procCreateSolidBrush.Call(colBg)
+	brushSurface, _, _ = procCreateSolidBrush.Call(colSurface)
+	penBorder, _, _ = procCreatePen.Call(0, 1, colBorder)
+
 	var wc wndClassExW
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	wc.LpfnWndProc = syscall.NewCallback(wnd)
 	wc.HInstance = hInst
 	wc.HIcon = hIcon
 	wc.HCursor = hCursor
-	wc.HbrBackground = colorWindow + 1
+	wc.HbrBackground = brushBg
 	wc.LpszClassName = u16(winClassName)
 	wc.HIconSm = hIcon
 
@@ -1214,7 +1484,7 @@ func main() {
 		uintptr(unsafe.Pointer(u16(winClassName))),
 		uintptr(unsafe.Pointer(u16(winTitle))),
 		uintptr(style),
-		cwUseDefault, cwUseDefault, 500, 485,
+		cwUseDefault, cwUseDefault, uintptr(dp(548)), uintptr(dp(556)),
 		0, 0, hInst, 0,
 	)
 	if mainHwnd == 0 {
@@ -1222,35 +1492,69 @@ func main() {
 		return
 	}
 
-	hFont, _, _ = procCreateFontW.Call(
-		uintptr(^uint32(15)+1), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0,
-		uintptr(unsafe.Pointer(u16("Segoe UI"))),
-	)
-	hFontBold, _, _ = procCreateFontW.Call(
-		uintptr(^uint32(25)+1), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 0, 0,
-		uintptr(unsafe.Pointer(u16("Segoe UI"))),
-	)
+	dark := uint32(1)
+	corner := uint32(dwmwcpRound)
+	caption := uint32(colBg)
+	if procDwmSetWindowAttribute.Find() == nil {
+		_, _, _ = procDwmSetWindowAttribute.Call(mainHwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
+		_, _, _ = procDwmSetWindowAttribute.Call(mainHwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&corner)), unsafe.Sizeof(corner))
+		_, _, _ = procDwmSetWindowAttribute.Call(mainHwnd, dwmwaCaptionColor, uintptr(unsafe.Pointer(&caption)), unsafe.Sizeof(caption))
+	}
+
+	mkFont := func(px int32, weight uintptr, face string) uintptr {
+		h, _, _ := procCreateFontW.Call(
+			uintptr(^uint32(dp(px)-1)+1), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0,
+			uintptr(unsafe.Pointer(u16(face))),
+		)
+		return h
+	}
+	hFont = mkFont(14, 400, "Segoe UI")
+	hFontBtn = mkFont(15, 600, "Segoe UI")
+	hFontBold = mkFont(26, 700, "Segoe UI")
+	hFontMono = mkFont(13, 400, "Consolas")
 	if hFont == 0 {
 		hFont, _, _ = procGetStockObject.Call(17)
+	}
+	if hFontBtn == 0 {
+		hFontBtn = hFont
 	}
 	if hFontBold == 0 {
 		hFontBold = hFont
 	}
+	if hFontMono == 0 {
+		hFontMono = hFont
+	}
 
-	child("STATIC", winTitle, 0, 0, 16, 12, 452, 34, 0, hFontBold)
-	child("STATIC", "Steam  /  Discord  /  Riot  /  WARP", 0, 0, 16, 50, 452, 22, 0, hFont)
-	lblStatus = child("STATIC", "Direct - no network changes", 0, 0, 16, 76, 452, 22, 0, hFont)
+	var crc rect
+	_, _, _ = procGetClientRect.Call(mainHwnd, uintptr(unsafe.Pointer(&crc)))
+	margin := dp(24)
+	cw := crc.Right - margin*2
+	if cw < dp(360) {
+		cw = dp(476)
+	}
+	lblTitle = child("STATIC", winTitle, 0, 0, margin, dp(16), cw, dp(34), 0, hFontBold)
+	lblSub = child("STATIC", "Steam  •  Discord  •  Riot  •  WARP", 0, 0, margin, dp(52), cw, dp(20), 0, hFont)
 
-	btnStart = child("BUTTON", "Start website access", bsDefPushButton|wsTabStop, 0, 16, 108, 452, 38, idBtnStart, hFont)
-	btnDirect = child("BUTTON", "Game / WARP (direct)", bsPushButton|wsTabStop, 0, 16, 154, 452, 36, idBtnDirect, hFont)
-	child("STATIC", "Website access only. Direct mode stops the packet engine.", 0, 0, 16, 200, 452, 22, 0, hFont)
+	dotRect = rect{Left: margin, Top: dp(85), Right: margin + dp(10), Bottom: dp(95)}
+	lblStatus = child("STATIC", statusStr, 0, 0, margin+dp(18), dp(80), cw-dp(18), dp(22), 0, hFontBtn)
 
-	editLog = child("EDIT", "", esMultiline|esAutoVScroll|esReadOnly|wsVScroll|wsBorder, wsExClientEdge, 16, 228, 452, 134, idEditLog, hFont)
+	btnStart = child("BUTTON", "Start website access", bsOwnerDraw|wsTabStop, 0, margin, dp(116), cw, dp(42), idBtnStart, hFontBtn)
+	btnDirect = child("BUTTON", "Game / WARP (direct)", bsOwnerDraw|wsTabStop, 0, margin, dp(168), cw, dp(38), idBtnDirect, hFontBtn)
+	lblInfo = child("STATIC", "Website access only. Direct mode stops the packet engine.", 0, 0, margin, dp(216), cw, dp(20), 0, hFont)
 
-	btnCheck = child("BUTTON", "Check connection", bsPushButton|wsTabStop, 0, 16, 372, 144, 32, idBtnCheck, hFont)
-	btnSave = child("BUTTON", "Save report", bsPushButton|wsTabStop, 0, 170, 372, 144, 32, idBtnSave, hFont)
-	btnQuit = child("BUTTON", "Quit", bsPushButton|wsTabStop, 0, 324, 372, 144, 32, idBtnQuit, hFont)
-	child("STATIC", "Minimize to keep in tray. Close or Quit stops the engine.", 0, 0, 16, 414, 452, 22, 0, hFont)
+	logCardRect = rect{Left: margin, Top: dp(244), Right: margin + cw, Bottom: dp(414)}
+	pad := dp(10)
+	editLog = child("EDIT", "", esMultiline|esAutoVScroll|esReadOnly|wsVScroll, 0, margin+pad, dp(244)+pad, cw-pad*2, dp(170)-pad*2, idEditLog, hFontMono)
+	if editLog != 0 && procSetWindowTheme.Find() == nil {
+		_, _, _ = procSetWindowTheme.Call(editLog, uintptr(unsafe.Pointer(u16("DarkMode_Explorer"))), 0)
+	}
+
+	gap := dp(10)
+	bw := (cw - gap*2) / 3
+	btnCheck = child("BUTTON", "Check connection", bsOwnerDraw|wsTabStop, 0, margin, dp(428), bw, dp(34), idBtnCheck, hFontBtn)
+	btnSave = child("BUTTON", "Save report", bsOwnerDraw|wsTabStop, 0, margin+bw+gap, dp(428), bw, dp(34), idBtnSave, hFontBtn)
+	btnQuit = child("BUTTON", "Quit", bsOwnerDraw|wsTabStop, 0, margin+(bw+gap)*2, dp(428), cw-(bw+gap)*2, dp(34), idBtnQuit, hFontBtn)
+	lblFooter = child("STATIC", "Minimize to keep in tray. Close or Quit stops the engine.", 0, 0, margin, dp(470), cw, dp(20), 0, hFont)
 
 	trayAdd()
 	if !trayAdded.Load() {
