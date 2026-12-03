@@ -1699,7 +1699,7 @@ func main() {
 	btnStart = child("BUTTON", "Start website access", bsOwnerDraw|wsTabStop, 0, margin, dp(116), cw, dp(42), idBtnStart, hFontBtn)
 	btnDirect = child("BUTTON", "Game / WARP (direct)", bsOwnerDraw|wsTabStop, 0, margin, dp(166), mw, dp(36), idBtnDirect, hFontBtn)
 	btnWarpCfg = child("BUTTON", "WARP Config (AmneziaWG)", bsOwnerDraw|wsTabStop, 0, margin+mw+gap, dp(166), cw-mw-gap, dp(36), idBtnWarpCfg, hFontBtn)
-	lblInfo = child("STATIC", "Local DPI bypass for websites, or WARP Config for Discord & games.", 0, 0, margin, dp(212), cw, dp(20), 0, hFont)
+	lblInfo = child("STATIC", "Local DPI bypass for websites, or WARP Config for Discord and games.", 0, 0, margin, dp(212), cw, dp(20), 0, hFont)
 
 	logCardRect = rect{Left: margin, Top: dp(238), Right: margin + cw, Bottom: dp(404)}
 	pad := dp(10)
