@@ -28,14 +28,11 @@ func loadConfigFrom(path string) appConfig {
 }
 
 func saveConfigTo(path string, cfg appConfig) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return writeFileAtomic(path, data, 0o600)
 }
 
 func loadConfig() appConfig {

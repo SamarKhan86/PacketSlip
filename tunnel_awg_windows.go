@@ -2,8 +2,8 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -194,13 +194,53 @@ func parseAmneziaWGConfig(confText string) (awgTunnelConfig, error) {
 	} else if !strings.Contains(cfg.Address, "/") {
 		cfg.Address += "/32"
 	}
+	if _, err := netip.ParsePrefix(cfg.Address); err != nil {
+		return awgTunnelConfig{}, fmt.Errorf("invalid tunnel address: %w", err)
+	}
+	if cfg.MTU < 576 || cfg.MTU > 1500 {
+		return awgTunnelConfig{}, fmt.Errorf("invalid MTU %d (must be 576..1500)", cfg.MTU)
+	}
+	if cfg.Jc < 0 || cfg.Jmin < 0 || cfg.Jmax < cfg.Jmin || cfg.S1 < 0 || cfg.S2 < 0 || cfg.PersistentKeepalive < 0 {
+		return awgTunnelConfig{}, errors.New("invalid negative tunnel obfuscation or keepalive parameter")
+	}
 	if len(cfg.AllowedIPs) == 0 {
 		cfg.AllowedIPs = []string{"0.0.0.0/0"}
+	}
+	for i, aip := range cfg.AllowedIPs {
+		p, err := netip.ParsePrefix(strings.TrimSpace(aip))
+		if err != nil {
+			return awgTunnelConfig{}, fmt.Errorf("invalid AllowedIPs entry %q: %w", aip, err)
+		}
+		cfg.AllowedIPs[i] = p.String()
 	}
 	if len(cfg.DNS) == 0 {
 		cfg.DNS = []string{"1.1.1.1", "1.0.0.1"}
 	}
+	for _, dns := range cfg.DNS {
+		if _, err := netip.ParseAddr(strings.TrimSpace(dns)); err != nil {
+			return awgTunnelConfig{}, fmt.Errorf("invalid DNS address %q: %w", dns, err)
+		}
+	}
+	if err := validateEndpointSyntax(cfg.Endpoint); err != nil {
+		return awgTunnelConfig{}, err
+	}
 	return cfg, nil
+}
+
+func validateEndpointSyntax(endpoint string) error {
+	ep := strings.TrimSpace(endpoint)
+	if ep == "" || strings.ContainsAny(ep, "\r\n\x00 \t") {
+		return errors.New("invalid endpoint format")
+	}
+	host, portStr, err := net.SplitHostPort(ep)
+	if err != nil || strings.TrimSpace(host) == "" {
+		return fmt.Errorf("invalid endpoint %q", ep)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("invalid endpoint port %q", portStr)
+	}
+	return nil
 }
 
 func decodeWGKeyHex(b64 string) (string, error) {
@@ -239,6 +279,12 @@ func buildAmneziaWGUAPI(cfg awgTunnelConfig) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("public key: %w", err)
 	}
+	if err := validateEndpointSyntax(cfg.Endpoint); err != nil {
+		return "", err
+	}
+	if cfg.Jc < 0 || cfg.Jmin < 0 || cfg.Jmax < cfg.Jmin || cfg.S1 < 0 || cfg.S2 < 0 || cfg.PersistentKeepalive < 0 {
+		return "", errors.New("invalid tunnel parameters")
+	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "private_key=%s\n", privHex)
@@ -254,7 +300,11 @@ func buildAmneziaWGUAPI(cfg awgTunnelConfig) (string, error) {
 	fmt.Fprintf(&b, "public_key=%s\n", pubHex)
 	fmt.Fprintf(&b, "endpoint=%s\n", strings.TrimSpace(cfg.Endpoint))
 	for _, aip := range cfg.AllowedIPs {
-		fmt.Fprintf(&b, "allowed_ip=%s\n", strings.TrimSpace(aip))
+		p, err := netip.ParsePrefix(strings.TrimSpace(aip))
+		if err != nil {
+			return "", fmt.Errorf("invalid allowed_ip %q: %w", aip, err)
+		}
+		fmt.Fprintf(&b, "allowed_ip=%s\n", p.String())
 	}
 	if cfg.PersistentKeepalive > 0 {
 		fmt.Fprintf(&b, "persistent_keepalive_interval=%d\n", cfg.PersistentKeepalive)
@@ -262,24 +312,63 @@ func buildAmneziaWGUAPI(cfg awgTunnelConfig) (string, error) {
 	return b.String(), nil
 }
 
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func ensureVerifiedFile(path string, expected []byte, perm os.FileMode) error {
+	wantSum := sha256.Sum256(expected)
+	if existing, err := os.ReadFile(path); err == nil && sha256.Sum256(existing) == wantSum {
+		return nil
+	}
+	if err := writeFileAtomic(path, expected, perm); err != nil {
+		return err
+	}
+	written, err := os.ReadFile(path)
+	if err != nil || sha256.Sum256(written) != wantSum {
+		return errors.New("integrity check failed for network driver")
+	}
+	return nil
+}
+
 func ensureWintunDLL() (string, error) {
 	if len(embeddedWintunDLL) == 0 {
 		return "", errors.New("embedded network driver missing")
 	}
 	dir := filepath.Join(appDataDir(), "wintun")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
 	dllPath := filepath.Join(dir, "wintun.dll")
-
-	needWrite := true
-	if existing, err := os.ReadFile(dllPath); err == nil && bytes.Equal(existing, embeddedWintunDLL) {
-		needWrite = false
-	}
-	if needWrite {
-		if err := os.WriteFile(dllPath, embeddedWintunDLL, 0o644); err != nil {
-			return "", err
-		}
+	if err := ensureVerifiedFile(dllPath, embeddedWintunDLL, 0o644); err != nil {
+		return "", err
 	}
 
 	_ = windows.SetDllDirectory(dir)

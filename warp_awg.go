@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -136,7 +137,17 @@ func registerWarpIdentity(ctx context.Context) (warpIdentity, error) {
 	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
 	req.Header.Set("User-Agent", "okhttp/3.12.1")
 
-	resp, err := (&http.Client{}).Do(req)
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
+	}
+	defer tr.CloseIdleConnections()
+
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   10 * time.Second,
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return warpIdentity{}, fmt.Errorf("api.cloudflareclient.com is blocked on this network (%v). Connect to mobile hotspot ONCE, click WARP Config to cache your free identity, then switch back to campus Wi-Fi", err)
 	}
@@ -172,8 +183,11 @@ func registerWarpIdentity(ctx context.Context) (warpIdentity, error) {
 		PublicKey:  pubB64,
 		AddressV4:  addrV4,
 	}
-	out, _ := json.MarshalIndent(id, "", "  ")
-	_ = os.WriteFile(warpIdentityPath(), out, 0o600)
+	out, err := json.MarshalIndent(id, "", "  ")
+	if err != nil {
+		return warpIdentity{}, err
+	}
+	_ = writeFileAtomic(warpIdentityPath(), out, 0o600)
 	return id, nil
 }
 
@@ -501,7 +515,7 @@ Endpoint = %s
 func writeAmneziaWGConfig(id warpIdentity, endpoint string) (string, error) {
 	conf := formatAmneziaWGConfig(id.PrivateKey, id.AddressV4, endpoint)
 	outPath := filepath.Join(appDataDir(), "packetslip-warp.conf")
-	if err := os.WriteFile(outPath, []byte(conf), 0o600); err != nil {
+	if err := writeFileAtomic(outPath, []byte(conf), 0o600); err != nil {
 		return "", err
 	}
 	return outPath, nil

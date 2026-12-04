@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -110,21 +112,32 @@ func (j *processJob) terminateAndClose() {
 	j.handle = 0
 }
 
+func system32Exe(name string) string {
+	if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
+		cand := filepath.Join(sysRoot, "System32", name)
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+	}
+	return name
+}
+
 func killProcessTree(pid int) {
 	if pid <= 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "taskkill.exe", "/F", "/T", "/PID", strconv.Itoa(pid))
+	cmd := exec.CommandContext(ctx, system32Exe("taskkill.exe"), "/F", "/T", "/PID", strconv.Itoa(pid))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 	_ = cmd.Run()
 }
 
 func stopWinDivertDriverBestEffort() {
+	scExe := system32Exe("sc.exe")
 	for _, svc := range []string{"WinDivert", "WinDivert14"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		cmd := exec.CommandContext(ctx, "sc.exe", "stop", svc)
+		cmd := exec.CommandContext(ctx, scExe, "stop", svc)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
 		_ = cmd.Run()
 		cancel()

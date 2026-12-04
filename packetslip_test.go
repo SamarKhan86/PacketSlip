@@ -312,3 +312,54 @@ func TestEmbeddedWintunDLL(t *testing.T) {
 		t.Fatalf("embeddedWintunDLL missing PE MZ header: %v", embeddedWintunDLL[:2])
 	}
 }
+
+func TestParseAndBuildAmneziaWGRejectsInjection(t *testing.T) {
+	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privB64 := base64.StdEncoding.EncodeToString(priv.Bytes())
+
+	badUAPI := awgTunnelConfig{
+		PrivateKey: privB64,
+		PublicKey:  warpServerPubKey,
+		Endpoint:   "188.114.97.135:8886\nreplace_peers=true",
+		AllowedIPs: []string{"0.0.0.0/0"},
+	}
+	if _, err := buildAmneziaWGUAPI(badUAPI); err == nil {
+		t.Fatal("expected buildAmneziaWGUAPI to reject newline in Endpoint")
+	}
+
+	badCIDR := awgTunnelConfig{
+		PrivateKey: privB64,
+		PublicKey:  warpServerPubKey,
+		Endpoint:   "188.114.97.135:8886",
+		AllowedIPs: []string{"0.0.0.0/0\nreplace_peers=true"},
+	}
+	if _, err := buildAmneziaWGUAPI(badCIDR); err == nil {
+		t.Fatal("expected buildAmneziaWGUAPI to reject invalid/injected AllowedIPs")
+	}
+
+	badConf := formatAmneziaWGConfig(privB64, "172.16.0.2/32", "188.114.97.135:99999")
+	if _, err := parseAmneziaWGConfig(badConf); err == nil {
+		t.Fatal("expected parseAmneziaWGConfig to reject out-of-range port")
+	}
+}
+
+func TestEnsureVerifiedFileDetectsTampering(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "driver.bin")
+	want := []byte("verified-binary-payload")
+	if err := os.WriteFile(p, []byte("tampered-payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureVerifiedFile(p, want, 0o600); err != nil {
+		t.Fatalf("ensureVerifiedFile failed: %v", err)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("expected tampered file to be replaced cleanly")
+	}
+}

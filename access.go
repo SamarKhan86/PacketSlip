@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -46,6 +47,7 @@ func probeAccess(ctx context.Context, target probeTarget) probeResult {
 
 	tr := &http.Transport{
 		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	defer tr.CloseIdleConnections()
 

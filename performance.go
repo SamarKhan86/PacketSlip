@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,6 +31,7 @@ func speedCheck(ctx context.Context) speedSample {
 
 	tr := &http.Transport{
 		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	defer tr.CloseIdleConnections()
 
