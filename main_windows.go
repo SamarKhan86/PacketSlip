@@ -50,6 +50,7 @@ const (
 	wmCommand        = 0x0111
 	wmTimer          = 0x0113
 	wmCtlColorEdit   = 0x0133
+	wmDpiChanged     = 0x02E0
 	wmLButtonUp      = 0x0202
 	wmLButtonDb      = 0x0203
 	wmRButtonUp      = 0x0205
@@ -77,9 +78,10 @@ const (
 	dwmwaCaptionColor           = 35
 	dwmwcpRound                 = 2
 
-	swpNoZOrder   = 0x0004
-	swpNoMove     = 0x0002
-	swpNoActivate = 0x0010
+	swpNoZOrder     = 0x0004
+	swpNoMove       = 0x0002
+	swpNoActivate   = 0x0010
+	swpFrameChanged = 0x0020
 
 	// Stitch dark design system tokens (Win32 COLORREF = 0x00BBGGRR)
 	colBg          = 0x001B1311 // #11131B
@@ -198,6 +200,8 @@ var (
 	procMoveWindow                = modUser32.NewProc("MoveWindow")
 	procSetWindowPos              = modUser32.NewProc("SetWindowPos")
 	procAdjustWindowRectEx        = modUser32.NewProc("AdjustWindowRectEx")
+	procAdjustWindowRectExForDpi  = modUser32.NewProc("AdjustWindowRectExForDpi")
+	procGetDpiForWindow           = modUser32.NewProc("GetDpiForWindow")
 	procLoadIconW                 = modUser32.NewProc("LoadIconW")
 	procCreateIconFromResourceEx  = modUser32.NewProc("CreateIconFromResourceEx")
 	procDestroyIcon               = modUser32.NewProc("DestroyIcon")
@@ -650,10 +654,27 @@ func desiredClientSize() (int32, int32) {
 	return cw, ch
 }
 
+func adjustRectForDpi(wr *rect, style uint32) {
+	if procAdjustWindowRectExForDpi.Find() == nil && dpi >= 96 {
+		_, _, _ = procAdjustWindowRectExForDpi.Call(uintptr(unsafe.Pointer(wr)), uintptr(style), 0, 0, uintptr(dpi))
+		return
+	}
+	_, _, _ = procAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(wr)), uintptr(style), 0, 0)
+}
+
+func syncWindowDpi() {
+	if mainHwnd != 0 && procGetDpiForWindow.Find() == nil {
+		if d, _, _ := procGetDpiForWindow.Call(mainHwnd); d >= 96 {
+			dpi = int32(d)
+		}
+	}
+}
+
 func resizeToDesired() {
 	if mainHwnd == 0 {
 		return
 	}
+	syncWindowDpi()
 	cw, ch := desiredClientSize()
 	var cur rect
 	_, _, _ = procGetClientRect.Call(mainHwnd, uintptr(unsafe.Pointer(&cur)))
@@ -662,10 +683,10 @@ func resizeToDesired() {
 	}
 	wr := rect{Left: 0, Top: 0, Right: cw, Bottom: ch}
 	style := uint32(wsOverlapped | wsCaption | wsSysMenu | wsMinimizeBox | wsClipChildren | wsVisible)
-	_, _, _ = procAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&wr)), uintptr(style), 0, 0)
+	adjustRectForDpi(&wr, style)
 	winW := wr.Right - wr.Left
 	winH := wr.Bottom - wr.Top
-	_, _, _ = procSetWindowPos.Call(mainHwnd, 0, 0, 0, uintptr(winW), uintptr(winH), swpNoMove|swpNoZOrder|swpNoActivate)
+	_, _, _ = procSetWindowPos.Call(mainHwnd, 0, 0, 0, uintptr(winW), uintptr(winH), swpNoMove|swpNoZOrder|swpNoActivate|swpFrameChanged)
 }
 
 func layoutControls() {
@@ -674,7 +695,12 @@ func layoutControls() {
 	}
 	resizeToDesired()
 
+	var crc rect
+	_, _, _ = procGetClientRect.Call(mainHwnd, uintptr(unsafe.Pointer(&crc)))
 	cw, _ := desiredClientSize()
+	if crc.Right > 0 {
+		cw = crc.Right
+	}
 	margin := dp(24)
 	contentW := cw - margin*2
 
@@ -2242,6 +2268,14 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 			return 1
 		}
 
+	case wmDpiChanged:
+		newDpi := int32(wParam & 0xFFFF)
+		if newDpi >= 96 {
+			dpi = newDpi
+		}
+		refresh()
+		return 0
+
 	case wmEraseBkgnd:
 		return 1
 
@@ -2471,7 +2505,7 @@ func main() {
 	style := uint32(wsOverlapped | wsCaption | wsSysMenu | wsMinimizeBox | wsClipChildren | wsVisible)
 	cwInit, chInit := desiredClientSize()
 	wr := rect{Left: 0, Top: 0, Right: cwInit, Bottom: chInit}
-	_, _, _ = procAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&wr)), uintptr(style), 0, 0)
+	adjustRectForDpi(&wr, style)
 
 	mainHwnd, _, _ = procCreateWindowExW.Call(
 		0,
