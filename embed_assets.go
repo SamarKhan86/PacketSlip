@@ -14,6 +14,9 @@ var embeddedEngines embed.FS
 //go:embed assets/logo.png
 var embeddedLogoPNG []byte
 
+//go:embed assets/wintun/wintun.dll
+var embeddedWintunDLL []byte
+
 var engineMainExe = map[string]string{
 	"goodbyedpi": "goodbyedpi.exe",
 	"zapret":     "winws.exe",
