@@ -230,3 +230,26 @@ func TestFormatAmneziaWGConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestComputeServicesLocalVsOnline(t *testing.T) {
+	results := []probeResult{
+		{Host: "store.steampowered.com", OK: true},
+		{Host: "www.reddit.com", OK: true},
+		{Host: "discord.com", OK: true},
+		{Host: "auth.riotgames.com", OK: true},
+		{Host: "status.riotgames.com", OK: true},
+	}
+
+	localSvc := computeServices(results, false)
+	if !localSvc[0] || !localSvc[1] || !localSvc[2] {
+		t.Fatalf("expected Steam, Reddit, Discord active in local mode, got %v", localSvc)
+	}
+	if localSvc[3] {
+		t.Fatalf("expected Games to stay Standby (false) in local mode, got %v", localSvc)
+	}
+
+	onlineSvc := computeServices(results, true)
+	if !onlineSvc[0] || !onlineSvc[1] || !onlineSvc[2] || !onlineSvc[3] {
+		t.Fatalf("expected all 4 services active in online mode, got %v", onlineSvc)
+	}
+}

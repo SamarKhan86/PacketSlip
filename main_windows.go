@@ -569,11 +569,18 @@ func running() bool {
 	return engineCmd != nil
 }
 
+func dashboardExtraH() int32 {
+	if uiView == viewDashboard && connMode == modeLocal {
+		return dp(26)
+	}
+	return 0
+}
+
 func desiredClientSize() (int32, int32) {
 	var cw, ch int32
 	if uiView == viewDashboard {
 		cw = dp(620)
-		ch = dp(548)
+		ch = dp(548) + dashboardExtraH()
 	} else {
 		cw = dp(560)
 		ch = dp(474)
@@ -624,8 +631,9 @@ func layoutControls() {
 		moveCtrl(btnModeLocal, segX, dp(159), segW, dp(34))
 		moveCtrl(btnModeOnline, segX+segW+dp(4), dp(159), segW, dp(34))
 
-		moveCtrl(btnDetails, margin, dp(496), dp(152), dp(30))
-		moveCtrl(btnQuit, cw-margin-dp(92), dp(493), dp(92), dp(36))
+		extra := dashboardExtraH()
+		moveCtrl(btnDetails, margin, dp(496)+extra, dp(152), dp(30))
+		moveCtrl(btnQuit, cw-margin-dp(92), dp(493)+extra, dp(92), dp(36))
 	} else {
 		showCtrl(btnPrimary, true)
 		showCtrl(btnDisconnect, false)
@@ -1090,7 +1098,7 @@ func measureLocalLatencyMs(ctx context.Context) int64 {
 	return ms
 }
 
-func computeServices(results []probeResult, includeOnlineGames bool) [4]bool {
+func computeServices(results []probeResult, onlineMode bool) [4]bool {
 	var st [4]bool
 	for _, r := range results {
 		if !r.OK {
@@ -1103,11 +1111,9 @@ func computeServices(results []probeResult, includeOnlineGames bool) [4]bool {
 			st[1] = true
 		case "discord.com":
 			st[2] = true
-		case "auth.riotgames.com", "status.riotgames.com":
-			st[3] = true
 		}
 	}
-	if includeOnlineGames {
+	if onlineMode {
 		st[3] = true
 	}
 	return st
@@ -1732,12 +1738,18 @@ func paintScene(hdc uintptr, cw, ch int32) {
 			}
 		}
 
+		extra := dashboardExtraH()
+		if connMode == modeLocal {
+			drawDot(hdc, margin+dp(6), dp(488), dp(3), colPrimary)
+			drawTextRect(hdc, "Use Setup online for active access across all apps & games", rect{Left: margin + dp(16), Top: dp(478), Right: cw - margin, Bottom: dp(498)}, hFontSmall, colSubtext, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+		}
+
 		// Footer divider & hint
-		drawHLine(hdc, margin, dp(482), cw-margin, colBorder)
-		drawTextRect(hdc, "Minimize keeps in tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496), Right: cw - margin - dp(104), Bottom: dp(522)}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
+		drawHLine(hdc, margin, dp(482)+extra, cw-margin, colBorder)
+		drawTextRect(hdc, "Minimize keeps in tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496) + extra, Right: cw - margin - dp(104), Bottom: dp(522) + extra}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
 
 		if detailsExpanded {
-			drawDetailsDrawer(hdc, margin, dp(544), contentW)
+			drawDetailsDrawer(hdc, margin, dp(544)+extra, contentW)
 		}
 		return
 	}
