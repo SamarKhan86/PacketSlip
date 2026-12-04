@@ -31,6 +31,11 @@ const (
 	wsVisible      = 0x10000000
 	wsChild        = 0x40000000
 	wsTabStop      = 0x00010000
+	wsBorder       = 0x00800000
+
+	esAutoHScroll = 0x0080
+	esUppercase   = 0x0008
+	emSetLimitTxt = 0x00C5
 
 	bsOwnerDraw = 0x0000000B
 
@@ -44,6 +49,7 @@ const (
 	wmSetIcon        = 0x0080
 	wmCommand        = 0x0111
 	wmTimer          = 0x0113
+	wmCtlColorEdit   = 0x0133
 	wmLButtonUp      = 0x0202
 	wmLButtonDb      = 0x0203
 	wmRButtonUp      = 0x0205
@@ -144,6 +150,9 @@ const (
 	idBtnDetails     = 105
 	idBtnQuit        = 106
 	idBtnSwitchRoute = 107
+	idEditLicense    = 108
+	idBtnActivate    = 109
+	idBtnGetKey      = 110
 
 	idMenuOpen       = 201
 	idMenuHide       = 202
@@ -157,6 +166,7 @@ const (
 
 	viewConnect   = 0
 	viewDashboard = 1
+	viewActivate  = 2
 )
 
 var (
@@ -225,6 +235,7 @@ var (
 	procDeleteObject           = modGdi32.NewProc("DeleteObject")
 	procSetTextColor           = modGdi32.NewProc("SetTextColor")
 	procSetBkMode              = modGdi32.NewProc("SetBkMode")
+	procSetBkColor             = modGdi32.NewProc("SetBkColor")
 	procRoundRect              = modGdi32.NewProc("RoundRect")
 	procEllipse                = modGdi32.NewProc("Ellipse")
 	procMoveToEx               = modGdi32.NewProc("MoveToEx")
@@ -332,19 +343,23 @@ var (
 	hFontMono       uintptr
 	hFontMonoLg     uintptr
 
-	brushSurf     uintptr
-	appIconBig    uintptr
-	appIconSmall  uintptr
-	appIconHeader uintptr
-	dpi           int32 = 96
+	brushSurf       uintptr
+	brushSurfLowest uintptr
+	appIconBig      uintptr
+	appIconSmall    uintptr
+	appIconHeader   uintptr
+	dpi             int32 = 96
 
-	btnModeLocal  uintptr
-	btnModeOnline uintptr
-	btnPrimary    uintptr
-	btnDisconnect uintptr
+	btnModeLocal   uintptr
+	btnModeOnline  uintptr
+	btnPrimary     uintptr
+	btnDisconnect  uintptr
 	btnDetails     uintptr
 	btnQuit        uintptr
 	btnSwitchRoute uintptr
+	editLicense    uintptr
+	btnActivate    uintptr
+	btnGetKey      uintptr
 
 	trayAdded    atomic.Bool
 	wmTaskbarCrt uint32
@@ -361,6 +376,10 @@ var (
 	historyLogs []string
 
 	// UI and session state
+	licensed           bool
+	licenseKeyMasked   string
+	licenseErrText     string
+	licenseActivating  bool
 	connMode           = modeLocal
 	uiView             = viewConnect
 	sessionConnected   bool
@@ -615,6 +634,9 @@ func dashboardExtraH() int32 {
 
 func desiredClientSize() (int32, int32) {
 	var cw, ch int32
+	if uiView == viewActivate {
+		return dp(520), dp(376)
+	}
 	if uiView == viewDashboard {
 		cw = dp(620)
 		ch = dp(548) + dashboardExtraH()
@@ -656,7 +678,28 @@ func layoutControls() {
 	margin := dp(24)
 	contentW := cw - margin*2
 
-	if uiView == viewDashboard {
+	if uiView == viewActivate {
+		showCtrl(btnModeLocal, false)
+		showCtrl(btnModeOnline, false)
+		showCtrl(btnPrimary, false)
+		showCtrl(btnDisconnect, false)
+		showCtrl(btnDetails, false)
+		showCtrl(btnSwitchRoute, false)
+		showCtrl(editLicense, true)
+		showCtrl(btnActivate, true)
+		showCtrl(btnGetKey, true)
+
+		moveCtrl(editLicense, margin+dp(12), dp(192), contentW-dp(24), dp(28))
+		moveCtrl(btnActivate, margin, dp(254), contentW, dp(44))
+		moveCtrl(btnGetKey, margin, dp(316), dp(136), dp(36))
+		moveCtrl(btnQuit, cw-margin-dp(92), dp(316), dp(92), dp(36))
+	} else if uiView == viewDashboard {
+		showCtrl(editLicense, false)
+		showCtrl(btnActivate, false)
+		showCtrl(btnGetKey, false)
+		showCtrl(btnModeLocal, true)
+		showCtrl(btnModeOnline, true)
+		showCtrl(btnDetails, true)
 		showCtrl(btnPrimary, false)
 		showCtrl(btnDisconnect, true)
 
@@ -678,6 +721,12 @@ func layoutControls() {
 			showCtrl(btnSwitchRoute, false)
 		}
 	} else {
+		showCtrl(editLicense, false)
+		showCtrl(btnActivate, false)
+		showCtrl(btnGetKey, false)
+		showCtrl(btnModeLocal, true)
+		showCtrl(btnModeOnline, true)
+		showCtrl(btnDetails, true)
 		showCtrl(btnPrimary, true)
 		showCtrl(btnDisconnect, false)
 		showCtrl(btnSwitchRoute, false)
@@ -740,6 +789,23 @@ func syncIdleCopy() {
 
 func refresh() {
 	if mainHwnd == 0 || quitting.Load() {
+		return
+	}
+	if !licensed {
+		uiView = viewActivate
+		statusBadgeText = "Activation required"
+		if licenseActivating {
+			statusBadgeText = "Activating..."
+			statusLevel = "busy"
+			setCtrlText(btnActivate, "Activating...")
+		} else {
+			statusLevel = "idle"
+			setCtrlText(btnActivate, "Activate PacketSlip")
+		}
+		enableCtrl(editLicense, !licenseActivating)
+		enableCtrl(btnActivate, !licenseActivating)
+		layoutControls()
+		_, _, _ = procInvalidateRect.Call(mainHwnd, 0, 0)
 		return
 	}
 	busy := jobBusy()
@@ -1520,7 +1586,7 @@ func action(id int) {
 		refresh()
 
 	case idBtnPrimary:
-		if jobBusy() || sessionConnected {
+		if !licensed || jobBusy() || sessionConnected {
 			return
 		}
 		if connMode == modeLocal {
@@ -1530,6 +1596,49 @@ func action(id int) {
 		} else {
 			startOnlineSession()
 		}
+
+	case idBtnActivate:
+		if licensed || licenseActivating {
+			return
+		}
+		n, _, _ := procGetWindowTextLengthW.Call(editLicense)
+		buf := make([]uint16, n+2)
+		_, _, _ = procGetWindowTextW.Call(editLicense, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		rawKey := strings.TrimSpace(syscall.UTF16ToString(buf))
+		if _, ok := normalizeLicenseKey(rawKey); !ok {
+			licenseErrText = "Enter a valid key (PSLP-XXXX-XXXX-XXXX-XXXX)."
+			refresh()
+			return
+		}
+		licenseActivating = true
+		licenseErrText = ""
+		refresh()
+		go func(k string) {
+			device := windowsDeviceFingerprint()
+			token, payload, err := activateLicenseOnline(appCtx, k, "windows", device)
+			ui(func() {
+				licenseActivating = false
+				if err != nil {
+					licenseErrText = err.Error()
+					refresh()
+					return
+				}
+				if saveErr := saveLicenseToken(token); saveErr != nil {
+					licenseErrText = "Activated, but could not save license locally."
+					refresh()
+					return
+				}
+				licensed = true
+				licenseKeyMasked = payload.Key
+				licenseErrText = ""
+				uiView = viewConnect
+				syncIdleCopy()
+				refresh()
+			})
+		}(rawKey)
+
+	case idBtnGetKey:
+		_, _, _ = procShellExecuteW.Call(0, uintptr(unsafe.Pointer(u16("open"))), uintptr(unsafe.Pointer(u16("https://packetslip.pages.dev/#pricing"))), 0, 0, swShow)
 
 	case idBtnDisconnect, idMenuDisconnect:
 		if sessionConnected {
@@ -1823,6 +1932,26 @@ func paintScene(hdc uintptr, cw, ch int32) {
 	drawTextRect(hdc, "PacketSlip", rect{Left: margin + dp(38), Top: dp(14), Right: margin + dp(180), Bottom: dp(42)}, hFontTitle, colText, dtLeft|dtVCenter|dtSingleLine)
 	drawStatusBadge(hdc, cw-margin, dp(28))
 
+	if uiView == viewActivate {
+		drawTextRect(hdc, "Activate PacketSlip", rect{Left: margin, Top: dp(76), Right: cw - margin, Bottom: dp(112)}, hFontDisplay, colText, dtLeft|dtSingleLine)
+		drawTextRect(hdc, "Enter your license key to unlock this Windows PC. Each key covers 1 Windows PC and 1 Android device.", rect{Left: margin, Top: dp(116), Right: cw - margin, Bottom: dp(156)}, hFontBody, colSubtext, dtLeft|dtWordBreak)
+
+		drawTextRect(hdc, "License key (PSLP-XXXX-XXXX-XXXX-XXXX)", rect{Left: margin, Top: dp(164), Right: cw - margin, Bottom: dp(182)}, hFontLabel, colSubtext, dtLeft|dtSingleLine)
+		inputBox := rect{Left: margin, Top: dp(186), Right: cw - margin, Bottom: dp(226)}
+		var bdr uintptr = colBorder
+		if licenseErrText != "" {
+			bdr = colErrDot
+		}
+		drawRoundBox(hdc, inputBox, dp(10), colSurfLowest, bdr)
+
+		if licenseErrText != "" {
+			drawTextRect(hdc, licenseErrText, rect{Left: margin, Top: dp(231), Right: cw - margin, Bottom: dp(250)}, hFontSmall, colErrTxt, dtLeft|dtSingleLine|dtEndEllipsis)
+		} else {
+			drawTextRect(hdc, "Verified once online; subsequent launches work offline.", rect{Left: margin, Top: dp(231), Right: cw - margin, Bottom: dp(250)}, hFontSmall, colOutline, dtLeft|dtSingleLine|dtEndEllipsis)
+		}
+		return
+	}
+
 	if uiView == viewDashboard {
 		// Active hero
 		shieldRc := rect{Left: margin, Top: dp(76), Right: margin + dp(48), Bottom: dp(124)}
@@ -2014,7 +2143,7 @@ func drawButton(dis *drawItemStruct) {
 		if disabled {
 			txtCol = colOutline
 		}
-	case idBtnPrimary:
+	case idBtnPrimary, idBtnActivate:
 		trackBg = colSurf
 		bgCol, bdrCol, txtCol = colBlue, colBlue, colOnBlue
 		if pressed {
@@ -2023,7 +2152,7 @@ func drawButton(dis *drawItemStruct) {
 		if disabled {
 			bgCol, bdrCol, txtCol = colBlueDis, colBlueDis, colSubtext
 		}
-	case idBtnDisconnect, idBtnSwitchRoute:
+	case idBtnDisconnect, idBtnSwitchRoute, idBtnGetKey:
 		trackBg = colSurf
 		bgCol, bdrCol, txtCol = colSurfHigh, colBorder, colText
 		if dis.CtlID == idBtnSwitchRoute {
@@ -2101,6 +2230,11 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 		id := int(wParam & 0xFFFF)
 		action(id)
 		return 0
+
+	case wmCtlColorEdit:
+		_, _, _ = procSetTextColor.Call(wParam, colText)
+		_, _, _ = procSetBkColor.Call(wParam, colSurfLowest)
+		return brushSurfLowest
 
 	case wmDrawItem:
 		if lParam != 0 {
@@ -2282,6 +2416,15 @@ func main() {
 		}
 	}
 
+	if payload, ok := loadVerifiedLicense("windows", windowsDeviceFingerprint()); ok {
+		licensed = true
+		licenseKeyMasked = payload.Key
+		uiView = viewConnect
+	} else {
+		licensed = false
+		uiView = viewActivate
+	}
+
 	hInst, _, _ = procGetModuleHandleW.Call(0)
 	bigSz, _, _ := procGetSystemMetrics.Call(smCxIcon)
 	if bigSz == 0 {
@@ -2308,6 +2451,7 @@ func main() {
 	wmTaskbarCrt = uint32(wmMsg)
 
 	brushSurf, _, _ = procCreateSolidBrush.Call(colSurf)
+	brushSurfLowest, _, _ = procCreateSolidBrush.Call(colSurfLowest)
 
 	var wc wndClassExW
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
@@ -2388,6 +2532,19 @@ func main() {
 	btnSwitchRoute = childBtn("Switch to faster route", idBtnSwitchRoute, hFontLabel)
 	btnQuit = childBtn("Quit", idBtnQuit, hFontBtn)
 
+	editLicense, _, _ = procCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(u16("EDIT"))),
+		uintptr(unsafe.Pointer(u16(""))),
+		uintptr(wsChild|wsTabStop|esAutoHScroll|esUppercase),
+		0, 0, 100, 28,
+		mainHwnd, uintptr(idEditLicense), hInst, 0,
+	)
+	_, _, _ = procSendMessageW.Call(editLicense, wmSetFont, hFontMono, 1)
+	_, _, _ = procSendMessageW.Call(editLicense, emSetLimitTxt, 32, 0)
+	btnActivate = childBtn("Activate PacketSlip", idBtnActivate, hFontBtn)
+	btnGetKey = childBtn("Get a key", idBtnGetKey, hFontLabel)
+
 	trayAdd()
 	syncIdleCopy()
 	refresh()
@@ -2396,10 +2553,10 @@ func main() {
 	_, _, _ = procSetTimer.Call(mainHwnd, timerIDWarpCheck, 30000, 0)
 	_, _, _ = procSetTimer.Call(mainHwnd, timerIDSession, 1000, 0)
 
-	if startImmediately {
+	if licensed && startImmediately {
 		connMode = modeLocal
 		startLocalSession()
-	} else if startOnlineImmediately {
+	} else if licensed && startOnlineImmediately {
 		connMode = modeOnline
 		refresh()
 		if onlineReady {
