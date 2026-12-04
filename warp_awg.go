@@ -431,9 +431,9 @@ func generateWarpCandidates(count int) []string {
 
 func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) ([]warpEndpointResult, error) {
 	if maxResults <= 0 {
-		maxResults = 5
+		maxResults = 25
 	}
-	candidates := generateWarpCandidates(180)
+	candidates := generateWarpCandidates(200)
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -446,7 +446,7 @@ func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) (
 	var mu sync.Mutex
 	results := make([]warpEndpointResult, 0, maxResults)
 
-	workers := 24
+	workers := 32
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -483,6 +483,23 @@ func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) (
 	sort.Slice(results, func(i, j int) bool {
 		return results[i].RTT < results[j].RTT
 	})
+
+	// Re-probe the top 3 candidates once to eliminate initial UDP NAT warmup jitter.
+	topN := 3
+	if len(results) < topN {
+		topN = len(results)
+	}
+	for i := 0; i < topN; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		if rtt2, ok := probeWarpEndpoint(ctx, results[i].Endpoint, privKeyB64); ok && rtt2 < results[i].RTT {
+			results[i].RTT = rtt2
+		}
+	}
+	sort.Slice(results[:topN], func(i, j int) bool {
+		return results[i].RTT < results[j].RTT
+	})
 	return results, nil
 }
 
@@ -494,7 +511,7 @@ func formatAmneziaWGConfig(privKey, addrV4, endpoint string) string {
 PrivateKey = %s
 Address = %s
 DNS = 1.1.1.1
-MTU = 1280
+MTU = 1360
 Jc = 5
 Jmin = 50
 Jmax = 100

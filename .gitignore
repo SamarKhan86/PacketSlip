@@ -2,3 +2,14 @@
 engine.log
 report.txt
 *.exe~
+
+# Android build artifacts & local secrets
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/keystore.properties
+android/app/src/main/jniLibs/
+*.keystore
+*.jks
+*.apk

@@ -141,8 +141,9 @@ const (
 	idBtnModeOnline = 102
 	idBtnPrimary    = 103
 	idBtnDisconnect = 104
-	idBtnDetails    = 105
-	idBtnQuit       = 106
+	idBtnDetails     = 105
+	idBtnQuit        = 106
+	idBtnSwitchRoute = 107
 
 	idMenuOpen       = 201
 	idMenuHide       = 202
@@ -341,8 +342,9 @@ var (
 	btnModeOnline uintptr
 	btnPrimary    uintptr
 	btnDisconnect uintptr
-	btnDetails    uintptr
-	btnQuit       uintptr
+	btnDetails     uintptr
+	btnQuit        uintptr
+	btnSwitchRoute uintptr
 
 	trayAdded    atomic.Bool
 	wmTaskbarCrt uint32
@@ -669,9 +671,16 @@ func layoutControls() {
 		extra := dashboardExtraH()
 		moveCtrl(btnDetails, margin, dp(496)+extra, dp(152), dp(30))
 		moveCtrl(btnQuit, cw-margin-dp(92), dp(493)+extra, dp(92), dp(36))
+		if connMode == modeOnline && sessionConnected {
+			showCtrl(btnSwitchRoute, true)
+			moveCtrl(btnSwitchRoute, cw-margin-dp(92)-dp(10)-dp(176), dp(493)+extra, dp(176), dp(36))
+		} else {
+			showCtrl(btnSwitchRoute, false)
+		}
 	} else {
 		showCtrl(btnPrimary, true)
 		showCtrl(btnDisconnect, false)
+		showCtrl(btnSwitchRoute, false)
 
 		segGap := dp(6)
 		segPad := dp(5)
@@ -761,6 +770,7 @@ func refresh() {
 	enableCtrl(btnModeOnline, !busy)
 	enableCtrl(btnPrimary, !busy)
 	enableCtrl(btnDisconnect, !busy)
+	enableCtrl(btnSwitchRoute, !busy)
 	enableCtrl(btnDetails, true)
 	enableCtrl(btnQuit, true)
 
@@ -769,6 +779,7 @@ func refresh() {
 	_, _, _ = procInvalidateRect.Call(btnModeOnline, 0, 0)
 	_, _, _ = procInvalidateRect.Call(btnPrimary, 0, 0)
 	_, _, _ = procInvalidateRect.Call(btnDisconnect, 0, 0)
+	_, _, _ = procInvalidateRect.Call(btnSwitchRoute, 0, 0)
 	_, _, _ = procInvalidateRect.Call(btnDetails, 0, 0)
 	_, _, _ = procInvalidateRect.Call(btnQuit, 0, 0)
 	invalidateMain()
@@ -1219,7 +1230,7 @@ func runOnlineSetup() {
 		if err != nil {
 			return errFirstTimeSetupBlocked
 		}
-		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 5)
+		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 25)
 		if err != nil {
 			return errors.New("No open online route found on this network right now.")
 		}
@@ -1345,6 +1356,70 @@ func startOnlineSession() {
 	})
 }
 
+func switchOnlineRoute() {
+	if jobBusy() || !sessionConnected || connMode != modeOnline {
+		return
+	}
+	job("Switching...", "Finding a faster route...", "Testing open routes and reconnecting.", "Switching...", func(ctx context.Context) error {
+		id, _, ok := loadCachedWarpIdentity()
+		if !ok {
+			return errors.New("Online profile missing. Click Setup online again.")
+		}
+
+		stopOnlineTunnel()
+
+		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 25)
+		if err != nil {
+			ui(func() {
+				sessionConnected = false
+				uiView = viewConnect
+				onlineReady = false
+				onlineNeedsRefresh = true
+			})
+			return errors.New("No open online route found on this network right now.")
+		}
+		best := endpoints[0]
+		confPath, err := writeAmneziaWGConfig(id, best.Endpoint)
+		if err != nil {
+			return err
+		}
+		cfg := loadConfig()
+		cfg.LastWarpEndpoint = best.Endpoint
+		_ = saveConfig(cfg)
+
+		if err := startOnlineTunnelFromFile(ctx, confPath); err != nil {
+			stopOnlineTunnel()
+			ui(func() {
+				sessionConnected = false
+				uiView = viewConnect
+			})
+			return err
+		}
+
+		warpWatchMu.Lock()
+		warpFailCount = 0
+		warpAlertedEP = ""
+		warpWatchMu.Unlock()
+
+		results := checkAccess(ctx)
+		lat := measureLocalLatencyMs(ctx)
+		if lat <= 0 {
+			lat = best.RTT.Milliseconds()
+		}
+		svc := computeServices(results, true)
+		ui(func() {
+			onlineReady = true
+			onlineNeedsRefresh = false
+			pausedNotice = false
+			sessionConnected = true
+			sessionLatencyMs = lat
+			serviceOK = svc
+			uiView = viewDashboard
+		})
+		return nil
+	})
+}
+
 func disconnectSession(switchModeTo int) {
 	if jobBusy() {
 		return
@@ -1459,6 +1534,11 @@ func action(id int) {
 	case idBtnDisconnect, idMenuDisconnect:
 		if sessionConnected {
 			disconnectSession(-1)
+		}
+
+	case idBtnSwitchRoute:
+		if sessionConnected && connMode == modeOnline {
+			switchOnlineRoute()
 		}
 
 	case idBtnDetails:
@@ -1847,7 +1927,9 @@ func paintScene(hdc uintptr, cw, ch int32) {
 
 		// Footer divider & hint
 		drawHLine(hdc, margin, dp(482)+extra, cw-margin, colBorder)
-		drawTextRect(hdc, "Close hides to tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496) + extra, Right: cw - margin - dp(104), Bottom: dp(522) + extra}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
+		if !(connMode == modeOnline && sessionConnected) {
+			drawTextRect(hdc, "Close hides to tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496) + extra, Right: cw - margin - dp(104), Bottom: dp(522) + extra}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
+		}
 
 		if detailsExpanded {
 			drawDetailsDrawer(hdc, margin, dp(544)+extra, contentW)
@@ -1941,9 +2023,12 @@ func drawButton(dis *drawItemStruct) {
 		if disabled {
 			bgCol, bdrCol, txtCol = colBlueDis, colBlueDis, colSubtext
 		}
-	case idBtnDisconnect:
+	case idBtnDisconnect, idBtnSwitchRoute:
 		trackBg = colSurf
 		bgCol, bdrCol, txtCol = colSurfHigh, colBorder, colText
+		if dis.CtlID == idBtnSwitchRoute {
+			txtCol = colBlue
+		}
 		if pressed {
 			bgCol = colSurfHighest
 		}
@@ -1978,7 +2063,7 @@ func drawButton(dis *drawItemStruct) {
 	_, _, _ = procSetBkMode.Call(hdc, transparentBk)
 	_, _, _ = procSetTextColor.Call(hdc, txtCol)
 	font := hFontBtn
-	if dis.CtlID == idBtnDetails || (uiView == viewDashboard && (dis.CtlID == idBtnModeLocal || dis.CtlID == idBtnModeOnline)) {
+	if dis.CtlID == idBtnDetails || dis.CtlID == idBtnSwitchRoute || (uiView == viewDashboard && (dis.CtlID == idBtnModeLocal || dis.CtlID == idBtnModeOnline)) {
 		font = hFontLabel
 	}
 	oldFont, _, _ := procSelectObject.Call(hdc, font)
@@ -2300,6 +2385,7 @@ func main() {
 	btnPrimary = childBtn("Start website access", idBtnPrimary, hFontBtn)
 	btnDisconnect = childBtn("Disconnect", idBtnDisconnect, hFontBtn)
 	btnDetails = childBtn("Connection details", idBtnDetails, hFontLabel)
+	btnSwitchRoute = childBtn("Switch to faster route", idBtnSwitchRoute, hFontLabel)
 	btnQuit = childBtn("Quit", idBtnQuit, hFontBtn)
 
 	trayAdd()
