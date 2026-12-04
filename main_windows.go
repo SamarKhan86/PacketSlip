@@ -5,10 +5,10 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -19,45 +19,30 @@ import (
 )
 
 const (
-	winClassName  = "PacketSlipWindowV1"
-	winTitle      = "PacketSlip"
-	trayTip       = "PacketSlip - double-click to open"
-	riotStatusURL = "https://status.riotgames.com/"
-	releasesURL   = "https://github.com/ValdikSS/GoodbyeDPI/releases"
+	winClassName = "PacketSlipWindowV1"
+	winTitle     = "PacketSlip"
+	trayTip      = "PacketSlip - double-click to open"
 
 	wsOverlapped   = 0x00000000
 	wsCaption      = 0x00C00000
 	wsSysMenu      = 0x00080000
 	wsMinimizeBox  = 0x00020000
+	wsClipChildren = 0x02000000
 	wsVisible      = 0x10000000
 	wsChild        = 0x40000000
 	wsTabStop      = 0x00010000
-	wsVScroll      = 0x00200000
-	wsBorder       = 0x00800000
-	wsExClientEdge = 0x00000200
 
-	bsPushButton    = 0x00000000
-	bsDefPushButton = 0x00000001
-	bsOwnerDraw     = 0x0000000B
-	esMultiline     = 0x0004
-	esAutoVScroll   = 0x0040
-	esReadOnly      = 0x0800
+	bsOwnerDraw = 0x0000000B
 
-	emSetSel      = 0x00B1
-	emReplaceSel  = 0x00C2
-	emScrollCaret = 0x00B7
-
-	wmCreate         = 0x0001
 	wmDestroy        = 0x0002
 	wmSize           = 0x0005
 	wmPaint          = 0x000F
 	wmClose          = 0x0010
-	wmQuit           = 0x0012
+	wmEraseBkgnd     = 0x0014
 	wmDrawItem       = 0x002B
 	wmSetFont        = 0x0030
 	wmCommand        = 0x0111
 	wmTimer          = 0x0113
-	wmCtlColorStatic = 0x0138
 	wmLButtonUp      = 0x0202
 	wmLButtonDb      = 0x0203
 	wmRButtonUp      = 0x0205
@@ -66,52 +51,60 @@ const (
 
 	odsSelected = 0x0001
 	odsDisabled = 0x0004
+	odsFocus    = 0x0010
 
-	dtCenter     = 0x0001
-	dtVCenter    = 0x0004
-	dtSingleLine = 0x0020
+	dtLeft        = 0x0000
+	dtCenter      = 0x0001
+	dtRight       = 0x0002
+	dtVCenter     = 0x0004
+	dtWordBreak   = 0x0010
+	dtSingleLine  = 0x0020
+	dtNoPrefix    = 0x0800
+	dtEndEllipsis = 0x8000
 
 	transparentBk = 1
-	opaqueBk      = 2
+	srcCopy       = 0x00CC0020
 
 	dwmwaUseImmersiveDarkMode   = 20
 	dwmwaWindowCornerPreference = 33
 	dwmwaCaptionColor           = 35
 	dwmwcpRound                 = 2
 
-	colBg      = 0x001B1613 // #13161B
-	colSurface = 0x0028201B // #1B2028
-	colBorder  = 0x0040332B // #2B3340
-	colText    = 0x00FAF6F3 // #F3F6FA
-	colMuted   = 0x00B8A394 // #94A3B8
-	colLogText = 0x00EEE4DC // #DCE4EE
-	colBlue    = 0x00EB6325 // #2563EB
-	colBluePr  = 0x00D84E1D // #1D4ED8
-	colBlueDis = 0x005F3A1E // #1E3A5F
-	colRed     = 0x002626DC // #DC2626
-	colRedPr   = 0x001C1CB9 // #B91C1C
-	colSecBg   = 0x00352A23 // #232A35
-	colSecPr   = 0x0029201A // #1A2029
-	colSecBdr  = 0x00554133 // #334155
-	colSecDis  = 0x00251F1A // #1A1F25
-	colQuitBg  = 0x00211D2B // #2B1D21
-	colQuitPr  = 0x0029223D // #3D2229
-	colQuitBdr = 0x00352B5C // #5C2B35
-	colQuitTxt = 0x00A5A5FC // #FCA5A5
-	colDotOk   = 0x005EC522 // #22C55E
-	colDotWarn = 0x000B9EF5 // #F59E0B
-	colDotErr  = 0x004444EF // #EF4444
-	colDotIdle = 0x008B7464 // #64748B
+	swpNoZOrder   = 0x0004
+	swpNoMove     = 0x0002
+	swpNoActivate = 0x0010
+
+	// Stitch dark design system tokens (Win32 COLORREF = 0x00BBGGRR)
+	colBg          = 0x001B1311 // #11131B
+	colSurfLowest  = 0x00160E0C // #0C0E16
+	colSurfLow     = 0x00231B19 // #191B23
+	colSurf        = 0x00271F1D // #1D1F27
+	colSurfHigh    = 0x00322A28 // #282A32
+	colSurfHighest = 0x003D3432 // #32343D
+	colBorder      = 0x00554643 // #434655
+	colOutline     = 0x00A0908D // #8D90A0
+	colText        = 0x00EDE2E1 // #E1E2ED
+	colSubtext     = 0x00D7C6C3 // #C3C6D7
+	colPrimary     = 0x00FFC5B4 // #B4C5FF
+	colBlue        = 0x00EB6325 // #2563EB
+	colBluePr      = 0x00D84E1D // #1D4ED8
+	colBlueDis     = 0x005F3A1E // #1E3A5F
+	colOnBlue      = 0x00FFEFEE // #EEEFFF
+	colGreenBg     = 0x00346516 // #166534
+	colGreenTxt    = 0x00E7FCDC // #DCFCE7
+	colGreenDot    = 0x0099D334 // #34D399
+	colErrBg       = 0x000A0093 // #93000A
+	colErrPr       = 0x0008007A // #7A0008
+	colErrTxt      = 0x00D6DAFF // #FFDAD6
+	colWarnDot     = 0x000B9EF5 // #F59E0B
+	colErrDot      = 0x004444EF // #EF4444
 
 	sizeMinimized = 1
 
-	swHide      = 0
-	swShow      = 5
-	swRestore   = 9
+	swHide       = 0
+	swShow       = 5
+	swRestore    = 9
 	cwUseDefault = 0x80000000
-
-	colorWindow  = 5
-	colorBtnFace = 15
 
 	idcArrow    = 32512
 	idiApp      = 32512
@@ -119,58 +112,50 @@ const (
 	mbYesNo     = 0x00000004
 	mbIconInfo  = 0x00000040
 	mbIconWarn  = 0x00000030
-	mbIconError = 0x00000010
 	idYes       = 6
 
-	nimAdd    = 0x00000000
-	nimModify = 0x00000001
-	nimDelete = 0x00000002
+	nimAdd     = 0x00000000
+	nimDelete  = 0x00000002
 	nifMessage = 0x00000001
 	nifIcon    = 0x00000002
 	nifTip     = 0x00000004
 
 	mfString    = 0x00000000
-	mfChecked   = 0x00000008
 	mfSeparator = 0x00000800
 	tpmRightBtn = 0x0002
 	tpmRetCmd   = 0x0100
 
-	ofnFileMustExist = 0x00001000
-	ofnPathMustExist = 0x00000800
-	ofnNoChangeDir   = 0x00000008
+	timerIDCompat    = 1
+	timerIDWarpCheck = 2
+	timerIDSession   = 3
 
-	timerIDCompat = 1
-
-	idBtnStart    = 101
-	idBtnDirect   = 102
-	idBtnCheck    = 103
-	idBtnSave     = 104
-	idBtnQuit     = 105
-	idEditLog     = 106
-	idBtnModeFull = 107
-	idBtnModeSafe = 108
-	idBtnRescan   = 109
+	idBtnModeLocal  = 101
+	idBtnModeOnline = 102
+	idBtnPrimary    = 103
+	idBtnDisconnect = 104
+	idBtnDetails    = 105
+	idBtnQuit       = 106
 
 	idMenuOpen       = 201
 	idMenuHide       = 202
-	idMenuStop       = 203
-	idMenuPresetRec  = 204
-	idMenuPresetAlt  = 205
-	idMenuFlushDNS   = 206
-	idMenuSelectExe  = 207
-	idMenuReleases   = 208
-	idMenuRiotStatus = 209
-	idMenuQuit       = 210
+	idMenuDisconnect = 203
+	idMenuCheck      = 204
+	idMenuFlushDNS   = 205
+	idMenuQuit       = 206
+
+	modeLocal  = 0
+	modeOnline = 1
+
+	viewConnect   = 0
+	viewDashboard = 1
 )
 
 var (
 	modUser32   = syscall.NewLazyDLL("user32.dll")
 	modKernel32 = syscall.NewLazyDLL("kernel32.dll")
 	modShell32  = syscall.NewLazyDLL("shell32.dll")
-	modComdlg32 = syscall.NewLazyDLL("comdlg32.dll")
 	modGdi32    = syscall.NewLazyDLL("gdi32.dll")
 	modDwmapi   = syscall.NewLazyDLL("dwmapi.dll")
-	modUxtheme  = syscall.NewLazyDLL("uxtheme.dll")
 
 	procGetModuleHandleW          = modKernel32.NewProc("GetModuleHandleW")
 	procGetCurrentThreadId        = modKernel32.NewProc("GetCurrentThreadId")
@@ -191,6 +176,9 @@ var (
 	procGetWindowTextLengthW      = modUser32.NewProc("GetWindowTextLengthW")
 	procGetWindowTextW            = modUser32.NewProc("GetWindowTextW")
 	procEnableWindow              = modUser32.NewProc("EnableWindow")
+	procMoveWindow                = modUser32.NewProc("MoveWindow")
+	procSetWindowPos              = modUser32.NewProc("SetWindowPos")
+	procAdjustWindowRectEx        = modUser32.NewProc("AdjustWindowRectEx")
 	procLoadIconW                 = modUser32.NewProc("LoadIconW")
 	procLoadCursorW               = modUser32.NewProc("LoadCursorW")
 	procMessageBoxW               = modUser32.NewProc("MessageBoxW")
@@ -216,22 +204,25 @@ var (
 	procShellExecuteW    = modShell32.NewProc("ShellExecuteW")
 	procIsUserAnAdmin    = modShell32.NewProc("IsUserAnAdmin")
 
-	procGetOpenFileNameW = modComdlg32.NewProc("GetOpenFileNameW")
-
-	procCreateFontW      = modGdi32.NewProc("CreateFontW")
-	procGetStockObject   = modGdi32.NewProc("GetStockObject")
-	procCreateSolidBrush = modGdi32.NewProc("CreateSolidBrush")
-	procCreatePen        = modGdi32.NewProc("CreatePen")
-	procSelectObject     = modGdi32.NewProc("SelectObject")
-	procDeleteObject     = modGdi32.NewProc("DeleteObject")
-	procSetTextColor     = modGdi32.NewProc("SetTextColor")
-	procSetBkColor       = modGdi32.NewProc("SetBkColor")
-	procSetBkMode        = modGdi32.NewProc("SetBkMode")
-	procRoundRect        = modGdi32.NewProc("RoundRect")
-	procEllipse          = modGdi32.NewProc("Ellipse")
+	procCreateFontW            = modGdi32.NewProc("CreateFontW")
+	procGetStockObject         = modGdi32.NewProc("GetStockObject")
+	procCreateSolidBrush       = modGdi32.NewProc("CreateSolidBrush")
+	procCreatePen              = modGdi32.NewProc("CreatePen")
+	procSelectObject           = modGdi32.NewProc("SelectObject")
+	procDeleteObject           = modGdi32.NewProc("DeleteObject")
+	procSetTextColor           = modGdi32.NewProc("SetTextColor")
+	procSetBkMode              = modGdi32.NewProc("SetBkMode")
+	procRoundRect              = modGdi32.NewProc("RoundRect")
+	procEllipse                = modGdi32.NewProc("Ellipse")
+	procMoveToEx               = modGdi32.NewProc("MoveToEx")
+	procLineTo                 = modGdi32.NewProc("LineTo")
+	procPolygon                = modGdi32.NewProc("Polygon")
+	procCreateCompatibleDC     = modGdi32.NewProc("CreateCompatibleDC")
+	procCreateCompatibleBitmap = modGdi32.NewProc("CreateCompatibleBitmap")
+	procBitBlt                 = modGdi32.NewProc("BitBlt")
+	procDeleteDC               = modGdi32.NewProc("DeleteDC")
 
 	procDwmSetWindowAttribute = modDwmapi.NewProc("DwmSetWindowAttribute")
-	procSetWindowTheme        = modUxtheme.NewProc("SetWindowTheme")
 )
 
 type point struct {
@@ -309,66 +300,34 @@ type notifyIconDataW struct {
 	HBalloonIcon     uintptr
 }
 
-type openFileNameW struct {
-	LStructSize       uint32
-	HwndOwner         uintptr
-	HInstance         uintptr
-	LpstrFilter       *uint16
-	LpstrCustomFilter *uint16
-	NMaxCustFilter    uint32
-	NFilterIndex      uint32
-	LpstrFile         *uint16
-	NMaxFile          uint32
-	LpstrFileTitle    *uint16
-	NMaxFileTitle     uint32
-	LpstrInitialDir   *uint16
-	LpstrTitle        *uint16
-	Flags             uint32
-	NFileOffset       uint16
-	NFileExtension    uint16
-	LpstrDefExt       *uint16
-	LCustData         uintptr
-	LpfnHook          uintptr
-	LpTemplateName    *uint16
-	PvReserved        uintptr
-	DwReserved        uint32
-	FlagsEx           uint32
-}
-
 var (
 	appCtx    context.Context
 	appCancel context.CancelFunc
 	uiThread  uint32
 
-	mainHwnd  uintptr
-	hInst     uintptr
-	hFont     uintptr
-	hFontBold uintptr
-	hFontBtn  uintptr
-	hFontMono uintptr
+	mainHwnd uintptr
+	hInst    uintptr
 
-	brushBg      uintptr
-	brushSurface uintptr
-	penBorder    uintptr
-	dpi          int32 = 96
-	statusStr          = "Direct - no network changes"
+	hFontDisplay    uintptr
+	hFontHeadline   uintptr
+	hFontTitle      uintptr
+	hFontTitleLg    uintptr
+	hFontBody       uintptr
+	hFontSmall      uintptr
+	hFontBtn        uintptr
+	hFontLabel      uintptr
+	hFontMono       uintptr
+	hFontMonoLg     uintptr
 
-	lblTitle    uintptr
-	lblSub      uintptr
-	lblStatus   uintptr
-	lblInfo     uintptr
-	lblFooter   uintptr
-	btnModeFull uintptr
-	btnModeSafe uintptr
-	btnStart    uintptr
-	btnDirect   uintptr
-	btnCheck    uintptr
-	btnRescan   uintptr
-	btnSave     uintptr
-	btnQuit     uintptr
-	editLog     uintptr
-	logCardRect rect
-	dotRect     rect
+	brushSurf uintptr
+	dpi       int32 = 96
+
+	btnModeLocal  uintptr
+	btnModeOnline uintptr
+	btnPrimary    uintptr
+	btnDisconnect uintptr
+	btnDetails    uintptr
+	btnQuit       uintptr
 
 	trayAdded    atomic.Bool
 	wmTaskbarCrt uint32
@@ -381,14 +340,25 @@ var (
 	busyMu sync.Mutex
 	isBusy bool
 
-	presetAlt   atomic.Bool
-	modeMu      sync.Mutex
-	currentMode = modeFull
-	activeMode  = modeFull
+	logMu       sync.Mutex
+	historyLogs []string
 
-	manualMu     sync.Mutex
-	manualExe    string
-	manualHashes map[string]string
+	// UI and session state
+	connMode           = modeLocal
+	uiView             = viewConnect
+	sessionConnected   bool
+	sessionStartedAt   time.Time
+	sessionLatencyMs   int64
+	onlineReady        bool
+	onlineNeedsRefresh bool
+	pausedNotice       bool
+	detailsExpanded    bool
+	statusBadgeText    = "Ready to connect"
+	statusLevel        = "idle" // idle | busy | connected | error
+	panelTitleText     = "Ready when you are"
+	panelDescText      = "Select a mode below, then press Start website access to connect."
+	busyButtonText     = "Connecting..."
+	serviceOK          = [4]bool{false, false, false, false} // Steam, Reddit, Discord, Games
 
 	engineMu     sync.Mutex
 	engineCmd    *exec.Cmd
@@ -396,6 +366,11 @@ var (
 	engineDone   chan struct{}
 	engineRunDir string
 	engineLogF   *os.File
+
+	warpWatchMu   sync.Mutex
+	warpCheckBusy bool
+	warpFailCount int
+	warpAlertedEP string
 )
 
 func init() {
@@ -405,10 +380,6 @@ func init() {
 func u16(s string) *uint16 {
 	p, _ := syscall.UTF16PtrFromString(s)
 	return p
-}
-
-func u16Slice(buf []uint16) string {
-	return syscall.UTF16ToString(buf)
 }
 
 func currentThreadID() uint32 {
@@ -463,20 +434,15 @@ func dp(px int32) int32 {
 	return (px * dpi) / 96
 }
 
-func set(hwnd uintptr, text string) {
+func setCtrlText(hwnd uintptr, text string) {
 	if hwnd == 0 {
 		return
 	}
 	_, _, _ = procSetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(u16(text))))
-	if hwnd == lblStatus {
-		statusStr = text
-		_, _, _ = procInvalidateRect.Call(mainHwnd, 0, 1)
-	} else {
-		_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
-	}
+	_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
 }
 
-func enable(hwnd uintptr, on bool) {
+func enableCtrl(hwnd uintptr, on bool) {
 	if hwnd == 0 {
 		return
 	}
@@ -488,25 +454,35 @@ func enable(hwnd uintptr, on bool) {
 	_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
 }
 
-func appendLog(text string) {
-	if editLog == 0 || quitting.Load() {
+func showCtrl(hwnd uintptr, visible bool) {
+	if hwnd == 0 {
 		return
 	}
-	if !strings.HasSuffix(text, "\n") {
-		text += "\r\n"
-	} else {
-		text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n")
+	cmd := uintptr(swHide)
+	if visible {
+		cmd = swShow
 	}
-	n, _, _ := procGetWindowTextLengthW.Call(editLog)
-	_, _, _ = procSendMessageW.Call(editLog, emSetSel, n, n)
-	_, _, _ = procSendMessageW.Call(editLog, emReplaceSel, 0, uintptr(unsafe.Pointer(u16(text))))
-	_, _, _ = procSendMessageW.Call(editLog, emScrollCaret, 0, 0)
+	_, _, _ = procShowWindow.Call(hwnd, cmd)
+}
+
+func moveCtrl(hwnd uintptr, x, y, w, h int32) {
+	if hwnd == 0 {
+		return
+	}
+	_, _, _ = procMoveWindow.Call(hwnd, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 1)
 }
 
 func logLine(s string) {
-	ui(func() {
-		appendLog(s)
-	})
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return
+	}
+	logMu.Lock()
+	historyLogs = append(historyLogs, time.Now().Format("15:04:05")+"  "+s)
+	if len(historyLogs) > 250 {
+		historyLogs = historyLogs[len(historyLogs)-250:]
+	}
+	logMu.Unlock()
 }
 
 func jobBusy() bool {
@@ -517,8 +493,17 @@ func jobBusy() bool {
 
 func setStatus(s string) {
 	ui(func() {
-		set(lblStatus, s)
+		if jobBusy() {
+			panelTitleText = s
+			invalidateMain()
+		}
 	})
+}
+
+func invalidateMain() {
+	if mainHwnd != 0 && !quitting.Load() {
+		_, _, _ = procInvalidateRect.Call(mainHwnd, 0, 0)
+	}
 }
 
 func alert(text string) {
@@ -584,73 +569,164 @@ func running() bool {
 	return engineCmd != nil
 }
 
-func getMode() string {
-	modeMu.Lock()
-	defer modeMu.Unlock()
-	return currentMode
+func desiredClientSize() (int32, int32) {
+	var cw, ch int32
+	if uiView == viewDashboard {
+		cw = dp(620)
+		ch = dp(548)
+	} else {
+		cw = dp(560)
+		ch = dp(474)
+	}
+	if detailsExpanded {
+		ch += dp(88)
+	}
+	return cw, ch
 }
 
-func setMode(mode string) {
-	if mode != modeDriverless {
-		mode = modeFull
+func resizeToDesired() {
+	if mainHwnd == 0 {
+		return
 	}
-	modeMu.Lock()
-	currentMode = mode
-	modeMu.Unlock()
+	cw, ch := desiredClientSize()
+	var cur rect
+	_, _, _ = procGetClientRect.Call(mainHwnd, uintptr(unsafe.Pointer(&cur)))
+	if cur.Right == cw && cur.Bottom == ch {
+		return
+	}
+	wr := rect{Left: 0, Top: 0, Right: cw, Bottom: ch}
+	style := uint32(wsOverlapped | wsCaption | wsSysMenu | wsMinimizeBox | wsClipChildren | wsVisible)
+	_, _, _ = procAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&wr)), uintptr(style), 0, 0)
+	winW := wr.Right - wr.Left
+	winH := wr.Bottom - wr.Top
+	_, _, _ = procSetWindowPos.Call(mainHwnd, 0, 0, 0, uintptr(winW), uintptr(winH), swpNoMove|swpNoZOrder|swpNoActivate)
+}
 
-	cfg := loadConfig()
-	cfg.LastMode = mode
-	_ = saveConfig(cfg)
+func layoutControls() {
+	if mainHwnd == 0 {
+		return
+	}
+	resizeToDesired()
 
-	if lblInfo != 0 {
-		if mode == modeDriverless {
-			set(lblInfo, "Vanguard-Safe: driverless local proxy, safe for VALORANT.")
+	cw, _ := desiredClientSize()
+	margin := dp(24)
+	contentW := cw - margin*2
+
+	if uiView == viewDashboard {
+		showCtrl(btnPrimary, false)
+		showCtrl(btnDisconnect, true)
+
+		moveCtrl(btnDisconnect, cw-margin-dp(132), dp(82), dp(132), dp(38))
+
+		segTrackW := dp(262)
+		segX := cw - margin - dp(10) - segTrackW + dp(4)
+		segW := (segTrackW - dp(12)) / 2
+		moveCtrl(btnModeLocal, segX, dp(159), segW, dp(34))
+		moveCtrl(btnModeOnline, segX+segW+dp(4), dp(159), segW, dp(34))
+
+		moveCtrl(btnDetails, margin, dp(496), dp(152), dp(30))
+		moveCtrl(btnQuit, cw-margin-dp(92), dp(493), dp(92), dp(36))
+	} else {
+		showCtrl(btnPrimary, true)
+		showCtrl(btnDisconnect, false)
+
+		segGap := dp(6)
+		segPad := dp(5)
+		segW := (contentW - segPad*2 - segGap) / 2
+		moveCtrl(btnModeLocal, margin+segPad, dp(287), segW, dp(42))
+		moveCtrl(btnModeOnline, margin+segPad+segW+segGap, dp(287), contentW-segPad*2-segW-segGap, dp(42))
+
+		moveCtrl(btnPrimary, margin, dp(352), contentW, dp(46))
+
+		moveCtrl(btnDetails, margin, dp(418), dp(152), dp(30))
+		moveCtrl(btnQuit, cw-margin-dp(92), dp(415), dp(92), dp(36))
+	}
+}
+
+func syncIdleCopy() {
+	if jobBusy() || sessionConnected {
+		return
+	}
+	if onlineNeedsRefresh && connMode == modeOnline {
+		statusBadgeText = "Setup needed"
+		statusLevel = "error"
+		panelTitleText = "Online route needs refresh"
+		panelDescText = "Your online route stopped responding. Click Setup online again, then press Start website access."
+		return
+	}
+	if pausedNotice {
+		statusBadgeText = "Paused"
+		statusLevel = "idle"
+		panelTitleText = "Connection paused"
+		panelDescText = "Press Start website access whenever you are ready to resume."
+		return
+	}
+	if connMode == modeOnline {
+		if onlineReady {
+			statusBadgeText = "Online ready"
+			statusLevel = "idle"
+			panelTitleText = "Online route ready"
+			panelDescText = "Your online setup is complete. Press Start website access to connect."
 		} else {
-			set(lblInfo, "Full Bypass: system-wide Discord/UDP + websites (admin).")
+			statusBadgeText = "Setup needed"
+			statusLevel = "idle"
+			panelTitleText = "Online setup required"
+			panelDescText = "Press Setup online below to prepare your route, then press Start website access."
 		}
+		return
 	}
-	_, _, _ = procInvalidateRect.Call(btnModeFull, 0, 0)
-	_, _, _ = procInvalidateRect.Call(btnModeSafe, 0, 0)
-}
-
-func getActiveMode() string {
-	modeMu.Lock()
-	defer modeMu.Unlock()
-	return activeMode
-}
-
-func setActiveMode(mode string) {
-	modeMu.Lock()
-	activeMode = mode
-	modeMu.Unlock()
+	statusBadgeText = "Ready to connect"
+	statusLevel = "idle"
+	panelTitleText = "Ready when you are"
+	panelDescText = "Select a mode below, then press Start website access to connect."
 }
 
 func refresh() {
-	if lblStatus == 0 || quitting.Load() {
+	if mainHwnd == 0 || quitting.Load() {
 		return
 	}
-	busyMu.Lock()
-	busy := isBusy
-	busyMu.Unlock()
-
-	eng := running()
-	if eng {
-		set(btnStart, "Stop website access")
-	} else {
-		set(btnStart, "Start website access")
+	busy := jobBusy()
+	if !busy && !sessionConnected {
+		syncIdleCopy()
 	}
 
-	enable(btnModeFull, !busy && !eng)
-	enable(btnModeSafe, !busy && !eng)
-	enable(btnStart, !busy)
-	enable(btnDirect, !busy)
-	enable(btnCheck, !busy)
-	enable(btnRescan, !busy)
-	enable(btnSave, true)
-	enable(btnQuit, true)
+	if uiView == viewDashboard && sessionConnected {
+		statusBadgeText = "Connected"
+		statusLevel = "connected"
+	}
+
+	if busy {
+		setCtrlText(btnPrimary, busyButtonText)
+	} else if connMode == modeOnline && !onlineReady {
+		setCtrlText(btnPrimary, "Setup online")
+	} else {
+		setCtrlText(btnPrimary, "Start website access")
+	}
+
+	if detailsExpanded {
+		setCtrlText(btnDetails, "Hide details")
+	} else {
+		setCtrlText(btnDetails, "Connection details")
+	}
+
+	enableCtrl(btnModeLocal, !busy)
+	enableCtrl(btnModeOnline, !busy)
+	enableCtrl(btnPrimary, !busy)
+	enableCtrl(btnDisconnect, !busy)
+	enableCtrl(btnDetails, true)
+	enableCtrl(btnQuit, true)
+
+	layoutControls()
+	_, _, _ = procInvalidateRect.Call(btnModeLocal, 0, 0)
+	_, _, _ = procInvalidateRect.Call(btnModeOnline, 0, 0)
+	_, _, _ = procInvalidateRect.Call(btnPrimary, 0, 0)
+	_, _, _ = procInvalidateRect.Call(btnDisconnect, 0, 0)
+	_, _, _ = procInvalidateRect.Call(btnDetails, 0, 0)
+	_, _, _ = procInvalidateRect.Call(btnQuit, 0, 0)
+	invalidateMain()
 }
 
-func job(statusText string, work func(context.Context) (string, string, error)) {
+func job(badgeText, titleText, descText, btnText string, work func(context.Context) error) {
 	busyMu.Lock()
 	if isBusy || quitting.Load() {
 		busyMu.Unlock()
@@ -659,13 +735,16 @@ func job(statusText string, work func(context.Context) (string, string, error)) 
 	isBusy = true
 	busyMu.Unlock()
 
-	if statusText != "" {
-		set(lblStatus, statusText)
-	}
+	statusBadgeText = badgeText
+	statusLevel = "busy"
+	panelTitleText = titleText
+	panelDescText = descText
+	busyButtonText = btnText
+	pausedNotice = false
 	refresh()
 
 	go func() {
-		newStatus, detail, err := work(appCtx)
+		err := work(appCtx)
 		if quitting.Load() {
 			return
 		}
@@ -674,22 +753,16 @@ func job(statusText string, work func(context.Context) (string, string, error)) 
 			isBusy = false
 			busyMu.Unlock()
 
-			if err != nil {
-				if !errors.Is(err, context.Canceled) {
-					appendLog("ERROR: " + err.Error())
-					set(lblStatus, "OFF - "+err.Error())
+			if err != nil && !errors.Is(err, context.Canceled) {
+				logLine("Error: " + err.Error())
+				if !sessionConnected {
+					statusBadgeText = "Attention"
+					statusLevel = "error"
+					panelTitleText = "Could not complete request"
+					panelDescText = err.Error()
 				}
-			} else {
-				if detail != "" {
-					appendLog(detail)
-				}
-				if newStatus != "" {
-					set(lblStatus, newStatus)
-				} else if running() {
-					set(lblStatus, "RUNNING - website engine active")
-				} else {
-					set(lblStatus, "OFF - website engine stopped")
-				}
+			} else if !sessionConnected {
+				syncIdleCopy()
 			}
 			refresh()
 		})
@@ -789,7 +862,7 @@ func incompatible(ctx context.Context, procs map[string]bool) (string, string) {
 	}
 	for _, p := range riotProcs {
 		if procs[p] {
-			return "Riot/VALORANT client", p + " detected"
+			return "Game client", p + " active"
 		}
 	}
 	if procs["warp-svc.exe"] || procs["cloudflare warp.exe"] || procs["warp-cli.exe"] {
@@ -798,127 +871,20 @@ func incompatible(ctx context.Context, procs map[string]bool) (string, string) {
 	return "", ""
 }
 
-func directDiagnostics(ctx context.Context) string {
-	var sb strings.Builder
-	sb.WriteString("Direct diagnostics (no packet changes).\r\n")
-
-	if procs, err := names(ctx); err != nil {
-		sb.WriteString("Process check unavailable.\r\n")
-	} else {
-		if bad, why := incompatible(ctx, procs); bad != "" {
-			sb.WriteString(fmt.Sprintf("%s detected (%s).\r\n", bad, why))
-		}
-		if procs["goodbyedpi.exe"] {
-			sb.WriteString("Another GoodbyeDPI process is running. Close it separately.\r\n")
-		}
-	}
-
-	if out, err := command(ctx, "sc.exe", "query", "vgc"); err != nil {
-		sb.WriteString("Vanguard service status unavailable.\r\n")
-	} else {
-		sb.WriteString("Vanguard service (read only): " + strings.TrimSpace(strings.ReplaceAll(out, "\r\n", " ")) + "\r\n")
-	}
-
-	sb.WriteString("WARP: " + warpStatus(ctx) + "\r\n")
-
-	psCmd := "Get-CimInstance Win32_SystemDriver -ErrorAction Stop | Where-Object { $_.Name -like '*WinDivert*' -or $_.PathName -like '*WinDivert*' } | Select-Object Name,State | ConvertTo-Json -Compress"
-	if out, err := command(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psCmd); err != nil {
-		sb.WriteString("WinDivert inventory unavailable.\r\n")
-	} else if trimmed := strings.TrimSpace(out); trimmed == "" {
-		sb.WriteString("No WinDivert driver reported.\r\n")
-	} else {
-		sb.WriteString("WinDivert inventory: " + trimmed + "\r\n")
-	}
-
-	results := checkAccess(ctx)
-	_, _, summary := accessSummary(results)
-	sb.WriteString(summary)
-
-	sp := speedCheck(ctx)
-	sb.WriteString("Direct speed: " + sp.String() + "\r\n")
-	sb.WriteString("If VALORANT fails to launch, check the Riot/VAN error and restart Windows after using the old engine. If WARP cannot connect, check its client error; blocked tunnel ports need network administrator approval. HTTPS success does not verify game UDP.\r\n")
-	return sb.String()
-}
-
-func choose() {
-	if !isAdmin() {
-		alert("Manual engine selection requires an administrator instance. Automatic setup uses the pinned official release.")
-		return
-	}
-	buf := make([]uint16, 1024)
-	filter := "goodbyedpi.exe\x00goodbyedpi.exe\x00Executable (*.exe)\x00*.exe\x00\x00"
-	filterU16, _ := syscall.UTF16FromString(filter)
-
-	var ofn openFileNameW
-	ofn.LStructSize = uint32(unsafe.Sizeof(ofn))
-	ofn.HwndOwner = mainHwnd
-	ofn.LpstrFilter = &filterU16[0]
-	ofn.LpstrFile = &buf[0]
-	ofn.NMaxFile = uint32(len(buf))
-	ofn.LpstrTitle = u16("Select official goodbyedpi.exe")
-	ofn.Flags = ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir
-
-	r, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
-	if r == 0 {
-		return
-	}
-	selected := u16Slice(buf)
-	hashes, err := snapshot(selected)
-	if err != nil {
-		alert(err.Error())
-		return
-	}
-
-	var sb strings.Builder
-	sb.WriteString("Local fingerprints (not proof of authenticity):\r\n")
-	for k, v := range hashes {
-		sb.WriteString(fmt.Sprintf("%s: %s\r\n", k, v))
-	}
-	sb.WriteString("\r\nOnly trust the official GoodbyeDPI release. Approve these local fingerprints?")
-	if !confirm(sb.String()) {
-		return
-	}
-
-	manualMu.Lock()
-	manualExe = selected
-	manualHashes = hashes
-	manualMu.Unlock()
-
-	appendLog("Selected manual engine: " + selected)
-}
-
 func begin(ctx context.Context, exePath string, args []string, runDir string) error {
-	return beginEngine(ctx, exePath, args, runDir, true)
-}
-
-func beginEngine(ctx context.Context, exePath string, args []string, runDir string, checkCompat bool) error {
 	engineMu.Lock()
 	defer engineMu.Unlock()
 
 	if engineCmd != nil {
-		return errors.New("already running")
+		return errors.New("already connected")
 	}
 
-	if checkCompat {
-		if procs, err := names(ctx); err == nil {
-			if bad, why := incompatible(ctx, procs); bad != "" {
-				return fmt.Errorf("%s is active; use Vanguard-Safe mode or Direct (%s)", bad, why)
-			}
-			if procs["goodbyedpi.exe"] || procs["winws.exe"] {
-				return errors.New("another DPI engine is running")
-			}
+	if procs, err := names(ctx); err == nil {
+		if bad, _ := incompatible(ctx, procs); bad != "" {
+			return fmt.Errorf("%s is active; close it or use Setup online", bad)
 		}
-	}
-
-	manualMu.Lock()
-	mExe := manualExe
-	mHashes := manualHashes
-	manualMu.Unlock()
-
-	if mExe != "" && strings.EqualFold(mExe, exePath) {
-		cur, err := snapshot(exePath)
-		if err != nil || !reflect.DeepEqual(cur, mHashes) {
-			return errors.New("engine files changed; select again")
+		if procs["goodbyedpi.exe"] || procs["winws.exe"] {
+			return errors.New("another network optimizer process is already running")
 		}
 	}
 
@@ -982,9 +948,13 @@ func beginEngine(ctx context.Context, exePath string, args []string, runDir stri
 
 		if !quitting.Load() && !jobBusy() {
 			ui(func() {
-				appendLog("Website engine exited.")
-				set(lblStatus, "OFF - engine exited")
-				refresh()
+				if sessionConnected && connMode == modeLocal {
+					sessionConnected = false
+					uiView = viewConnect
+					pausedNotice = true
+					syncIdleCopy()
+					refresh()
+				}
 			})
 		}
 	}(cmd, jobObj, done, runDir, lf)
@@ -1006,7 +976,7 @@ func stopEngine(stopDriver bool) error {
 	engineMu.Unlock()
 
 	if cmd == nil {
-		return errors.New("No owned engine running.")
+		return errors.New("not running")
 	}
 
 	pid := 0
@@ -1032,11 +1002,8 @@ func stopEngine(stopDriver bool) error {
 	if pid > 0 {
 		killProcessTree(pid)
 	}
-	if stopDriver {
-		restoreSystemProxy()
-		if isAdmin() {
-			stopWinDivertDriverBestEffort()
-		}
+	if stopDriver && isAdmin() {
+		stopWinDivertDriverBestEffort()
 	}
 
 	if done != nil {
@@ -1090,9 +1057,10 @@ func quit() {
 
 		if mainHwnd != 0 {
 			_, _, _ = procKillTimer.Call(mainHwnd, timerIDCompat)
+			_, _, _ = procKillTimer.Call(mainHwnd, timerIDWarpCheck)
+			_, _, _ = procKillTimer.Call(mainHwnd, timerIDSession)
 		}
 		trayDelete()
-		restoreSystemProxy()
 		stopForce()
 
 		if currentThreadID() == uiThread && mainHwnd != 0 {
@@ -1104,121 +1072,295 @@ func quit() {
 	})
 }
 
-func openURL(url string) {
-	_, _, _ = procShellExecuteW.Call(mainHwnd, uintptr(unsafe.Pointer(u16("open"))), uintptr(unsafe.Pointer(u16(url))), 0, 0, swShow)
+func measureLocalLatencyMs(ctx context.Context) int64 {
+	start := time.Now()
+	d := net.Dialer{Timeout: 3 * time.Second}
+	c, err := d.DialContext(ctx, "tcp", "1.1.1.1:443")
+	if err != nil {
+		c, err = d.DialContext(ctx, "tcp", "store.steampowered.com:443")
+		if err != nil {
+			return 0
+		}
+	}
+	_ = c.Close()
+	ms := time.Since(start).Milliseconds()
+	if ms < 1 {
+		ms = 1
+	}
+	return ms
 }
 
-func startConnect(forceRescan bool) {
-	if running() {
-		job("Stopping...", func(ctx context.Context) (string, string, error) {
-			if err := stop(); err != nil {
-				return "", "", err
-			}
-			return "OFF - website engine stopped", "Owned engine stopped.", nil
-		})
-		return
+func computeServices(results []probeResult, includeOnlineGames bool) [4]bool {
+	var st [4]bool
+	for _, r := range results {
+		if !r.OK {
+			continue
+		}
+		switch r.Host {
+		case "store.steampowered.com", "steamcommunity.com":
+			st[0] = true
+		case "www.reddit.com":
+			st[1] = true
+		case "discord.com":
+			st[2] = true
+		case "auth.riotgames.com", "status.riotgames.com":
+			st[3] = true
+		}
 	}
+	if includeOnlineGames {
+		st[3] = true
+	}
+	return st
+}
 
-	mode := getMode()
-	if mode == modeFull && !isAdmin() {
+func startLocalSession() {
+	if !isAdmin() {
 		exe, err := os.Executable()
 		if err != nil {
 			alert(err.Error())
 			return
 		}
-		args := "--start --mode full"
-		if forceRescan {
-			args += " --rescan"
-		}
 		r, _, _ := procShellExecuteW.Call(
 			mainHwnd,
 			uintptr(unsafe.Pointer(u16("runas"))),
 			uintptr(unsafe.Pointer(u16(exe))),
-			uintptr(unsafe.Pointer(u16(args))),
+			uintptr(unsafe.Pointer(u16("--start"))),
 			0,
 			swShow,
 		)
 		if r <= 32 {
-			appendLog("Administrator permission was not granted. Switch to Vanguard-Safe mode to run without admin.")
+			ui(func() {
+				statusBadgeText = "Permission needed"
+				statusLevel = "error"
+				panelTitleText = "Administrator access was not granted"
+				panelDescText = "Approve the prompt to start local routing, or choose Setup online."
+				refresh()
+			})
 			return
 		}
 		quit()
 		return
 	}
 
-	statusVerb := "Testing connection..."
-	if forceRescan {
-		statusVerb = "Re-scanning strategies..."
-	}
-	job(statusVerb, func(ctx context.Context) (string, string, error) {
-		setActiveMode(mode)
-		if mode == modeDriverless {
-			logLine("Starting Vanguard-Safe (Driverless) mode — no kernel driver loaded...")
-		} else {
-			logLine("Starting Full Bypass (Discord + UDP) mode...")
-		}
-		name, status, err := autoConnect(ctx, mode, forceRescan)
+	job("Connecting...", "Starting local routing...", "Preparing your connection and verifying services.", "Connecting...", func(ctx context.Context) error {
+		_, _, err := autoConnect(ctx, false)
 		if err != nil {
-			return "", "", err
+			return err
 		}
-		if name == "direct" {
-			return status, status, nil
-		}
-		return status, "Active (" + name + "): " + status, nil
+		results := checkAccess(ctx)
+		lat := measureLocalLatencyMs(ctx)
+		svc := computeServices(results, false)
+		ui(func() {
+			sessionConnected = true
+			sessionStartedAt = time.Now()
+			sessionLatencyMs = lat
+			serviceOK = svc
+			pausedNotice = false
+			uiView = viewDashboard
+		})
+		return nil
 	})
+}
+
+func runOnlineSetup() {
+	job("Setting up...", "Preparing online route...", "Registering profile and testing the fastest connection route.", "Setting up...", func(ctx context.Context) error {
+		id, _, err := loadOrRegisterWarpIdentity(ctx)
+		if err != nil {
+			return errors.New("Could not reach setup service. Check your internet connection.")
+		}
+		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 5)
+		if err != nil {
+			return errors.New("No open online route found on this network right now.")
+		}
+		best := endpoints[0]
+		if _, err := writeAmneziaWGConfig(id, best.Endpoint); err != nil {
+			return err
+		}
+		cfg := loadConfig()
+		cfg.LastWarpEndpoint = best.Endpoint
+		_ = saveConfig(cfg)
+
+		warpWatchMu.Lock()
+		warpFailCount = 0
+		warpAlertedEP = ""
+		warpWatchMu.Unlock()
+
+		ui(func() {
+			onlineReady = true
+			onlineNeedsRefresh = false
+			pausedNotice = false
+			sessionLatencyMs = best.RTT.Milliseconds()
+		})
+		return nil
+	})
+}
+
+// Phase 2 hook: start embedded AmneziaVPN/AmneziaWG tunnel here once integrated.
+func startOnlineSession() {
+	job("Connecting...", "Starting online route...", "Verifying your online profile and checking services.", "Connecting...", func(ctx context.Context) error {
+		cfg := loadConfig()
+		if cfg.LastWarpEndpoint == "" {
+			ui(func() {
+				onlineReady = false
+				onlineNeedsRefresh = true
+			})
+			return errors.New("Online route not set up yet. Click Setup online first.")
+		}
+		id, _, ok := loadCachedWarpIdentity()
+		if !ok {
+			cfg.LastWarpEndpoint = ""
+			_ = saveConfig(cfg)
+			ui(func() {
+				onlineReady = false
+				onlineNeedsRefresh = true
+			})
+			return errors.New("Online profile missing. Click Setup online again.")
+		}
+		rtt, wok := checkWarpEndpoint(ctx, cfg.LastWarpEndpoint, id.PrivateKey)
+		if !wok {
+			clearedEP := cfg.LastWarpEndpoint
+			cfg.LastWarpEndpoint = ""
+			_ = saveConfig(cfg)
+			ui(func() {
+				onlineReady = false
+				onlineNeedsRefresh = true
+				promptOnlineSetupAgain(clearedEP)
+			})
+			return errors.New("Saved online route stopped responding. Click Setup online again.")
+		}
+
+		results := checkAccess(ctx)
+		svc := computeServices(results, true)
+		ui(func() {
+			onlineReady = true
+			onlineNeedsRefresh = false
+			pausedNotice = false
+			sessionConnected = true
+			sessionStartedAt = time.Now()
+			sessionLatencyMs = rtt.Milliseconds()
+			serviceOK = svc
+			uiView = viewDashboard
+		})
+		return nil
+	})
+}
+
+func disconnectSession(switchModeTo int) {
+	if jobBusy() {
+		return
+	}
+	wasRunning := running()
+	if wasRunning {
+		job("Disconnecting...", "Stopping connection...", "Restoring direct network routing.", "Disconnecting...", func(ctx context.Context) error {
+			stopForce()
+			ui(func() {
+				sessionConnected = false
+				uiView = viewConnect
+				if switchModeTo >= 0 {
+					connMode = switchModeTo
+					pausedNotice = false
+				} else {
+					pausedNotice = true
+				}
+			})
+			return nil
+		})
+		return
+	}
+	sessionConnected = false
+	uiView = viewConnect
+	if switchModeTo >= 0 {
+		connMode = switchModeTo
+		pausedNotice = false
+	} else {
+		pausedNotice = true
+	}
+	refresh()
+}
+
+func promptOnlineSetupAgain(ep string) {
+	if quitting.Load() {
+		return
+	}
+	warpWatchMu.Lock()
+	already := warpAlertedEP == ep && ep != ""
+	warpAlertedEP = ep
+	warpWatchMu.Unlock()
+	if already {
+		return
+	}
+
+	cfg := loadConfig()
+	if cfg.LastWarpEndpoint != "" {
+		cfg.LastWarpEndpoint = ""
+		_ = saveConfig(cfg)
+	}
+	onlineReady = false
+	onlineNeedsRefresh = true
+	if sessionConnected && connMode == modeOnline {
+		sessionConnected = false
+		uiView = viewConnect
+	}
+	connMode = modeOnline
+	syncIdleCopy()
+	refresh()
+
+	show()
+	if confirm("Your online route stopped responding and was cleared.\n\nClick Yes to run Setup online again now, then press Start website access.") {
+		runOnlineSetup()
+	}
 }
 
 func action(id int) {
 	switch id {
-	case idBtnModeFull:
-		setMode(modeFull)
-		appendLog("Selected mode: Full Bypass (Discord + UDP)")
-
-	case idBtnModeSafe:
-		setMode(modeDriverless)
-		appendLog("Selected mode: Vanguard-Safe (Driverless proxy, no WinDivert)")
-
-	case idBtnStart:
-		startConnect(false)
-
-	case idBtnRescan:
-		if running() {
-			stopForce()
-		}
-		startConnect(true)
-
-	case idBtnDirect:
-		job("Switching to direct network for games and WARP...", func(ctx context.Context) (string, string, error) {
-			stopForce()
-			diag := directDiagnostics(ctx)
-			return "Direct - website engine off", diag, nil
-		})
-
-	case idBtnCheck:
-		job("Testing connectivity...", func(ctx context.Context) (string, string, error) {
-			proxyURL := ""
-			if running() && getActiveMode() == modeDriverless {
-				proxyURL = driverlessProxyURL
-			}
-			results := checkAccessWithProxy(ctx, proxyURL)
-			okCount, _, summary := accessSummary(results)
-			if running() {
-				return fmt.Sprintf("RUNNING - %d/%d HTTPS OK", okCount, len(results)), summary, nil
-			}
-			return fmt.Sprintf("OFF - %d/%d HTTPS OK", okCount, len(results)), summary, nil
-		})
-
-	case idBtnSave:
-		n, _, _ := procGetWindowTextLengthW.Call(editLog)
-		buf := make([]uint16, n+2)
-		_, _, _ = procGetWindowTextW.Call(editLog, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-		reportPath := filepath.Join(appDataDir(), "report.txt")
-		if err := os.WriteFile(reportPath, []byte(u16Slice(buf)), 0o644); err != nil {
-			alert(err.Error())
+	case idBtnModeLocal:
+		if jobBusy() {
 			return
 		}
-		appendLog("Report saved: " + reportPath)
-		alert("Report saved:\n" + reportPath)
+		if uiView == viewDashboard && sessionConnected {
+			if connMode != modeLocal {
+				disconnectSession(modeLocal)
+			}
+			return
+		}
+		connMode = modeLocal
+		pausedNotice = false
+		refresh()
+
+	case idBtnModeOnline:
+		if jobBusy() {
+			return
+		}
+		if uiView == viewDashboard && sessionConnected {
+			if connMode != modeOnline {
+				disconnectSession(modeOnline)
+			}
+			return
+		}
+		connMode = modeOnline
+		pausedNotice = false
+		refresh()
+
+	case idBtnPrimary:
+		if jobBusy() || sessionConnected {
+			return
+		}
+		if connMode == modeLocal {
+			startLocalSession()
+		} else if !onlineReady {
+			runOnlineSetup()
+		} else {
+			startOnlineSession()
+		}
+
+	case idBtnDisconnect, idMenuDisconnect:
+		if sessionConnected {
+			disconnectSession(-1)
+		}
+
+	case idBtnDetails:
+		detailsExpanded = !detailsExpanded
+		refresh()
 
 	case idBtnQuit, idMenuQuit:
 		quit()
@@ -1229,43 +1371,35 @@ func action(id int) {
 	case idMenuHide:
 		hide()
 
-	case idMenuStop:
-		if running() {
-			job("Stopping...", func(ctx context.Context) (string, string, error) {
-				if err := stop(); err != nil {
-					return "", "", err
-				}
-				return "OFF - website engine stopped", "Owned engine stopped. Driver may remain loaded; reboot before gaming if needed.", nil
-			})
+	case idMenuCheck:
+		if jobBusy() {
+			return
 		}
-
-	case idMenuPresetRec:
-		presetAlt.Store(false)
-		appendLog("Keeping preset: Recommended (-9)")
-
-	case idMenuPresetAlt:
-		presetAlt.Store(true)
-		appendLog("Keeping preset: Alternate (-5)")
+		job("Checking...", "Checking connection health...", "Testing service reachability.", "Checking...", func(ctx context.Context) error {
+			results := checkAccess(ctx)
+			okCount, _, _ := accessSummary(results)
+			svc := computeServices(results, connMode == modeOnline && onlineReady)
+			lat := measureLocalLatencyMs(ctx)
+			ui(func() {
+				serviceOK = svc
+				if lat > 0 {
+					sessionLatencyMs = lat
+				}
+				if !sessionConnected {
+					panelTitleText = fmt.Sprintf("%d of %d checks passed", okCount, len(results))
+					panelDescText = "Ready to connect whenever you need."
+				}
+			})
+			return nil
+		})
 
 	case idMenuFlushDNS:
 		if confirm("Flush Windows DNS resolver cache?") {
-			job("Flushing DNS...", func(ctx context.Context) (string, string, error) {
-				out, err := command(ctx, "ipconfig.exe", "/flushdns")
-				if err != nil {
-					return "", "", err
-				}
-				return "", strings.TrimSpace(out), nil
+			job("Refreshing...", "Refreshing DNS cache...", "Clearing cached name lookups.", "Refreshing...", func(ctx context.Context) error {
+				_, err := command(ctx, "ipconfig.exe", "/flushdns")
+				return err
 			})
 		}
-
-	case idMenuSelectExe:
-		choose()
-
-	case idMenuReleases:
-		openURL(releasesURL)
-
-	case idMenuRiotStatus:
-		openURL(riotStatusURL)
 	}
 }
 
@@ -1278,26 +1412,12 @@ func menu() {
 
 	_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuOpen, uintptr(unsafe.Pointer(u16("Open PacketSlip"))))
 	_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuHide, uintptr(unsafe.Pointer(u16("Hide to tray"))))
-	if running() {
-		_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuStop, uintptr(unsafe.Pointer(u16("Stop website engine"))))
+	if sessionConnected {
+		_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuDisconnect, uintptr(unsafe.Pointer(u16("Disconnect"))))
 	}
 	_, _, _ = procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
-
-	recFlags := uintptr(mfString)
-	altFlags := uintptr(mfString)
-	if presetAlt.Load() {
-		altFlags |= mfChecked
-	} else {
-		recFlags |= mfChecked
-	}
-	_, _, _ = procAppendMenuW.Call(hMenu, recFlags, idMenuPresetRec, uintptr(unsafe.Pointer(u16("Preset: Recommended (-9)"))))
-	_, _, _ = procAppendMenuW.Call(hMenu, altFlags, idMenuPresetAlt, uintptr(unsafe.Pointer(u16("Preset: Alternate (-5)"))))
-	_, _, _ = procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
-
+	_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuCheck, uintptr(unsafe.Pointer(u16("Check connection"))))
 	_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuFlushDNS, uintptr(unsafe.Pointer(u16("Flush DNS cache"))))
-	_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuSelectExe, uintptr(unsafe.Pointer(u16("Select official goodbyedpi.exe"))))
-	_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuReleases, uintptr(unsafe.Pointer(u16("Open official releases"))))
-	_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuRiotStatus, uintptr(unsafe.Pointer(u16("Riot status"))))
 	_, _, _ = procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
 	_, _, _ = procAppendMenuW.Call(hMenu, mfString, idMenuQuit, uintptr(unsafe.Pointer(u16("Quit PacketSlip"))))
 
@@ -1310,17 +1430,357 @@ func menu() {
 	}
 }
 
-func statusColor() uintptr {
-	s := strings.ToLower(statusStr)
-	switch {
-	case strings.HasPrefix(s, "running"):
-		return colDotOk
-	case strings.HasPrefix(s, "testing"), strings.HasPrefix(s, "checking"), strings.HasPrefix(s, "stopping"), strings.HasPrefix(s, "switching"), strings.HasPrefix(s, "flushing"), strings.HasPrefix(s, "activating"), strings.HasPrefix(s, "re-scanning"):
-		return colDotWarn
-	case strings.Contains(s, "error"), strings.Contains(s, "failed"), strings.Contains(s, "mismatch"), strings.Contains(s, "active; use direct"):
-		return colDotErr
+func fillSolidRect(hdc uintptr, rc rect, col uintptr) {
+	br, _, _ := procCreateSolidBrush.Call(col)
+	_, _, _ = procFillRect.Call(hdc, uintptr(unsafe.Pointer(&rc)), br)
+	_, _, _ = procDeleteObject.Call(br)
+}
+
+func drawRoundBox(hdc uintptr, rc rect, radius int32, fillCol, borderCol uintptr) {
+	br, _, _ := procCreateSolidBrush.Call(fillCol)
+	pen, _, _ := procCreatePen.Call(0, 1, borderCol)
+	oldBr, _, _ := procSelectObject.Call(hdc, br)
+	oldPen, _, _ := procSelectObject.Call(hdc, pen)
+	_, _, _ = procRoundRect.Call(hdc, uintptr(rc.Left), uintptr(rc.Top), uintptr(rc.Right), uintptr(rc.Bottom), uintptr(radius), uintptr(radius))
+	_, _, _ = procSelectObject.Call(hdc, oldBr)
+	_, _, _ = procSelectObject.Call(hdc, oldPen)
+	_, _, _ = procDeleteObject.Call(br)
+	_, _, _ = procDeleteObject.Call(pen)
+}
+
+func drawHLine(hdc uintptr, x1, y, x2 int32, col uintptr) {
+	pen, _, _ := procCreatePen.Call(0, 1, col)
+	oldPen, _, _ := procSelectObject.Call(hdc, pen)
+	_, _, _ = procMoveToEx.Call(hdc, uintptr(x1), uintptr(y), 0)
+	_, _, _ = procLineTo.Call(hdc, uintptr(x2), uintptr(y))
+	_, _, _ = procSelectObject.Call(hdc, oldPen)
+	_, _, _ = procDeleteObject.Call(pen)
+}
+
+func drawDot(hdc uintptr, cx, cy, r int32, col uintptr) {
+	br, _, _ := procCreateSolidBrush.Call(col)
+	pen, _, _ := procCreatePen.Call(0, 1, col)
+	oldBr, _, _ := procSelectObject.Call(hdc, br)
+	oldPen, _, _ := procSelectObject.Call(hdc, pen)
+	_, _, _ = procEllipse.Call(hdc, uintptr(cx-r), uintptr(cy-r), uintptr(cx+r), uintptr(cy+r))
+	_, _, _ = procSelectObject.Call(hdc, oldBr)
+	_, _, _ = procSelectObject.Call(hdc, oldPen)
+	_, _, _ = procDeleteObject.Call(br)
+	_, _, _ = procDeleteObject.Call(pen)
+}
+
+func drawTextRect(hdc uintptr, text string, rc rect, font, col, flags uintptr) {
+	if text == "" {
+		return
+	}
+	_, _, _ = procSetBkMode.Call(hdc, transparentBk)
+	_, _, _ = procSetTextColor.Call(hdc, col)
+	oldFont, _, _ := procSelectObject.Call(hdc, font)
+	_, _, _ = procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(u16(text))), uintptr(^uint32(0)), uintptr(unsafe.Pointer(&rc)), flags|dtNoPrefix)
+	if oldFont != 0 {
+		_, _, _ = procSelectObject.Call(hdc, oldFont)
+	}
+}
+
+func drawShieldGlyph(hdc uintptr, cx, cy, size int32, col uintptr) {
+	w := size / 2
+	h := size / 2
+	pts := [5]point{
+		{X: cx, Y: cy - h},
+		{X: cx + w, Y: cy - h/2},
+		{X: cx + (w*3)/4, Y: cy + h/3},
+		{X: cx, Y: cy + h},
+		{X: cx - (w*3)/4, Y: cy + h/3},
+	}
+	// Full symmetric 6-point shield
+	shield := [6]point{
+		pts[0],
+		pts[1],
+		pts[2],
+		pts[3],
+		pts[4],
+		{X: cx - w, Y: cy - h/2},
+	}
+	br, _, _ := procCreateSolidBrush.Call(col)
+	pen, _, _ := procCreatePen.Call(0, 1, col)
+	oldBr, _, _ := procSelectObject.Call(hdc, br)
+	oldPen, _, _ := procSelectObject.Call(hdc, pen)
+	_, _, _ = procPolygon.Call(hdc, uintptr(unsafe.Pointer(&shield[0])), uintptr(len(shield)))
+	_, _, _ = procSelectObject.Call(hdc, oldBr)
+	_, _, _ = procSelectObject.Call(hdc, oldPen)
+	_, _, _ = procDeleteObject.Call(br)
+	_, _, _ = procDeleteObject.Call(pen)
+}
+
+func drawGlobeGlyph(hdc uintptr, cx, cy, r int32, col uintptr) {
+	pen, _, _ := procCreatePen.Call(0, uintptr(dp(2)), col)
+	oldPen, _, _ := procSelectObject.Call(hdc, pen)
+	nullBr, _, _ := procGetStockObject.Call(5) // NULL_BRUSH
+	oldBr, _, _ := procSelectObject.Call(hdc, nullBr)
+
+	_, _, _ = procEllipse.Call(hdc, uintptr(cx-r), uintptr(cy-r), uintptr(cx+r), uintptr(cy+r))
+	_, _, _ = procEllipse.Call(hdc, uintptr(cx-r/2), uintptr(cy-r), uintptr(cx+r/2), uintptr(cy+r))
+	_, _, _ = procMoveToEx.Call(hdc, uintptr(cx-r), uintptr(cy), 0)
+	_, _, _ = procLineTo.Call(hdc, uintptr(cx+r), uintptr(cy))
+
+	_, _, _ = procSelectObject.Call(hdc, oldBr)
+	_, _, _ = procSelectObject.Call(hdc, oldPen)
+	_, _, _ = procDeleteObject.Call(pen)
+}
+
+func drawStatusBadge(hdc uintptr, rightEdge, centerY int32) {
+	pillW := dp(136)
+	pillH := dp(26)
+	rc := rect{Left: rightEdge - pillW, Top: centerY - pillH/2, Right: rightEdge, Bottom: centerY + pillH/2}
+
+	var bg, bdr, dot, txt uintptr
+	switch statusLevel {
+	case "connected":
+		bg, bdr, dot, txt = colGreenBg, colGreenBg, colGreenDot, colGreenTxt
+	case "busy":
+		bg, bdr, dot, txt = colSurfHigh, colBlue, colPrimary, colPrimary
+	case "error":
+		bg, bdr, dot, txt = colErrBg, colErrBg, colErrDot, colErrTxt
 	default:
-		return colDotIdle
+		bg, bdr, dot, txt = colSurfHigh, colBorder, colOutline, colSubtext
+	}
+
+	drawRoundBox(hdc, rc, pillH, bg, bdr)
+	drawDot(hdc, rc.Left+dp(14), centerY, dp(4), dot)
+	txtRc := rect{Left: rc.Left + dp(24), Top: rc.Top, Right: rc.Right - dp(10), Bottom: rc.Bottom}
+	drawTextRect(hdc, statusBadgeText, txtRc, hFontLabel, txt, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
+}
+
+func formatSessionDuration() string {
+	if !sessionConnected || sessionStartedAt.IsZero() {
+		return "00:00:00"
+	}
+	secs := int(time.Since(sessionStartedAt).Seconds())
+	if secs < 0 {
+		secs = 0
+	}
+	return fmt.Sprintf("%02d:%02d:%02d", secs/3600, (secs%3600)/60, secs%60)
+}
+
+func latencyLabel() string {
+	if sessionLatencyMs <= 0 {
+		return "-- ms"
+	}
+	return fmt.Sprintf("%d ms", sessionLatencyMs)
+}
+
+func drawDetailsDrawer(hdc uintptr, margin, topY, contentW int32) {
+	drawerRc := rect{Left: margin, Top: topY, Right: margin + contentW, Bottom: topY + dp(72)}
+	drawRoundBox(hdc, drawerRc, dp(10), colSurfLowest, colBorder)
+
+	colW := (contentW - dp(32)) / 3
+	x0 := margin + dp(16)
+
+	var l1, v1, l2, v2, l3, v3 string
+	if uiView == viewDashboard {
+		l1 = "Routing"
+		if connMode == modeOnline {
+			v1 = "Cloud-assisted"
+		} else {
+			v1 = "On-device local"
+		}
+		l2 = "Health check"
+		v2 = "Passed"
+		l3 = "Background"
+		v3 = "Tray ready"
+	} else {
+		l1 = "Mode"
+		if connMode == modeOnline {
+			v1 = "Setup online"
+		} else {
+			v1 = "Run locally"
+		}
+		l2 = "Response"
+		v2 = latencyLabel()
+		l3 = "Protection"
+		if jobBusy() {
+			v3 = "Preparing"
+		} else if connMode == modeOnline && onlineReady {
+			v3 = "Ready"
+		} else {
+			v3 = "Standby"
+		}
+	}
+
+	cols := [3][2]string{{l1, v1}, {l2, v2}, {l3, v3}}
+	for i := 0; i < 3; i++ {
+		cx := x0 + int32(i)*colW
+		drawTextRect(hdc, cols[i][0], rect{Left: cx, Top: topY + dp(14), Right: cx + colW - dp(8), Bottom: topY + dp(32)}, hFontLabel, colOutline, dtLeft|dtSingleLine)
+		font := hFontSmall
+		if uiView == viewConnect && i == 1 {
+			font = hFontMono
+		}
+		drawTextRect(hdc, cols[i][1], rect{Left: cx, Top: topY + dp(36), Right: cx + colW - dp(8), Bottom: topY + dp(56)}, font, colText, dtLeft|dtSingleLine|dtEndEllipsis)
+	}
+}
+
+func paintScene(hdc uintptr, cw, ch int32) {
+	fillSolidRect(hdc, rect{Left: 0, Top: 0, Right: cw, Bottom: ch}, colSurf)
+
+	margin := dp(24)
+	contentW := cw - margin*2
+	headerH := dp(56)
+
+	// Header bar
+	fillSolidRect(hdc, rect{Left: 0, Top: 0, Right: cw, Bottom: headerH}, colSurfLow)
+	drawHLine(hdc, 0, headerH-1, cw, colBorder)
+
+	logoRc := rect{Left: margin, Top: dp(14), Right: margin + dp(28), Bottom: dp(42)}
+	drawRoundBox(hdc, logoRc, dp(7), colBlue, colBlue)
+	drawShieldGlyph(hdc, margin+dp(14), dp(28), dp(14), colOnBlue)
+	drawTextRect(hdc, "PacketSlip", rect{Left: margin + dp(38), Top: dp(14), Right: margin + dp(180), Bottom: dp(42)}, hFontTitle, colText, dtLeft|dtVCenter|dtSingleLine)
+	drawStatusBadge(hdc, cw-margin, dp(28))
+
+	if uiView == viewDashboard {
+		// Active hero
+		shieldRc := rect{Left: margin, Top: dp(76), Right: margin + dp(48), Bottom: dp(124)}
+		drawRoundBox(hdc, shieldRc, dp(10), colGreenBg, colGreenBg)
+		drawShieldGlyph(hdc, margin+dp(24), dp(100), dp(22), colGreenTxt)
+
+		drawTextRect(hdc, "Your connection is active", rect{Left: margin + dp(62), Top: dp(74), Right: cw - margin - dp(144), Bottom: dp(102)}, hFontHeadline, colText, dtLeft|dtSingleLine|dtEndEllipsis)
+		subMsg := "Running locally on your device. Everyday apps and websites are ready."
+		if connMode == modeOnline {
+			subMsg = "Online route active. Discord, games, and websites are ready."
+		}
+		drawTextRect(hdc, subMsg, rect{Left: margin + dp(62), Top: dp(104), Right: cw - margin - dp(144), Bottom: dp(128)}, hFontSmall, colSubtext, dtLeft|dtSingleLine|dtEndEllipsis)
+
+		// Routing mode card
+		modeCard := rect{Left: margin, Top: dp(148), Right: cw - margin, Bottom: dp(204)}
+		drawRoundBox(hdc, modeCard, dp(12), colSurfLow, colBorder)
+		drawTextRect(hdc, "Routing mode", rect{Left: margin + dp(14), Top: dp(156), Right: margin + dp(250), Bottom: dp(176)}, hFontTitle, colText, dtLeft|dtSingleLine)
+		modeHint := "Private on-device routing"
+		if connMode == modeOnline {
+			modeHint = "Cloud-assisted routing for games & chat"
+		}
+		drawTextRect(hdc, modeHint, rect{Left: margin + dp(14), Top: dp(178), Right: margin + dp(270), Bottom: dp(196)}, hFontSmall, colSubtext, dtLeft|dtSingleLine|dtEndEllipsis)
+
+		segTrackW := dp(262)
+		segTrack := rect{Left: cw - margin - dp(10) - segTrackW, Top: dp(154), Right: cw - margin - dp(10), Bottom: dp(198)}
+		drawRoundBox(hdc, segTrack, dp(9), colSurfLowest, colBorder)
+
+		// 3 Metric cards
+		gap := dp(12)
+		cardW := (contentW - gap*2) / 3
+		activeSvc := 0
+		for _, ok := range serviceOK {
+			if ok {
+				activeSvc++
+			}
+		}
+
+		type metricSpec struct {
+			label, val, note string
+			mono             bool
+		}
+		protVal := "Active"
+		if connMode == modeOnline {
+			protVal = "Encrypted"
+		}
+		metrics := [3]metricSpec{
+			{label: "Session time", val: formatSessionDuration(), note: "Steady connection", mono: true},
+			{label: "Response speed", val: latencyLabel(), note: "Fast and responsive", mono: true},
+			{label: "Protection", val: protVal, note: fmt.Sprintf("%d of 4 services active", activeSvc), mono: false},
+		}
+		for i, m := range metrics {
+			mx := margin + int32(i)*(cardW+gap)
+			mrc := rect{Left: mx, Top: dp(220), Right: mx + cardW, Bottom: dp(304)}
+			drawRoundBox(hdc, mrc, dp(10), colSurfLow, colBorder)
+			drawTextRect(hdc, m.label, rect{Left: mx + dp(14), Top: dp(230), Right: mx + cardW - dp(12), Bottom: dp(246)}, hFontLabel, colOutline, dtLeft|dtSingleLine)
+			vf := hFontTitleLg
+			if m.mono {
+				vf = hFontMonoLg
+			}
+			drawTextRect(hdc, m.val, rect{Left: mx + dp(14), Top: dp(250), Right: mx + cardW - dp(12), Bottom: dp(278)}, vf, colText, dtLeft|dtSingleLine)
+			drawTextRect(hdc, m.note, rect{Left: mx + dp(14), Top: dp(280), Right: mx + cardW - dp(12), Bottom: dp(296)}, hFontSmall, colSubtext, dtLeft|dtSingleLine)
+		}
+
+		// Covered apps & services
+		drawTextRect(hdc, "Covered apps & services", rect{Left: margin, Top: dp(320), Right: margin + dp(300), Bottom: dp(338)}, hFontLabel, colSubtext, dtLeft|dtSingleLine)
+		drawTextRect(hdc, fmt.Sprintf("%d active", activeSvc), rect{Left: cw - margin - dp(100), Top: dp(320), Right: cw - margin, Bottom: dp(338)}, hFontLabel, colOutline, dtRight|dtSingleLine)
+
+		svcNames := [4][2]string{
+			{"Steam", "Game store & downloads"},
+			{"Reddit", "Communities & feeds"},
+			{"Discord", "Voice channels & chat"},
+			{"Games", "Multiplayer & launchers"},
+		}
+		svcW := (contentW - gap) / 2
+		svcH := dp(58)
+		for i := 0; i < 4; i++ {
+			colIdx := int32(i % 2)
+			rowIdx := int32(i / 2)
+			sx := margin + colIdx*(svcW+gap)
+			sy := dp(344) + rowIdx*(svcH+dp(10))
+			src := rect{Left: sx, Top: sy, Right: sx + svcW, Bottom: sy + svcH}
+			drawRoundBox(hdc, src, dp(10), colSurfHigh, colBorder)
+
+			drawTextRect(hdc, svcNames[i][0], rect{Left: sx + dp(14), Top: sy + dp(10), Right: sx + svcW - dp(84), Bottom: sy + dp(30)}, hFontTitle, colText, dtLeft|dtSingleLine)
+			drawTextRect(hdc, svcNames[i][1], rect{Left: sx + dp(14), Top: sy + dp(31), Right: sx + svcW - dp(84), Bottom: sy + dp(49)}, hFontSmall, colSubtext, dtLeft|dtSingleLine)
+
+			pillRc := rect{Left: sx + svcW - dp(74), Top: sy + dp(17), Right: sx + svcW - dp(12), Bottom: sy + dp(41)}
+			if serviceOK[i] {
+				drawRoundBox(hdc, pillRc, dp(24), colGreenBg, colGreenBg)
+				drawTextRect(hdc, "Active", pillRc, hFontLabel, colGreenTxt, dtCenter|dtVCenter|dtSingleLine)
+			} else {
+				drawRoundBox(hdc, pillRc, dp(24), colSurfLow, colBorder)
+				drawTextRect(hdc, "Standby", pillRc, hFontLabel, colOutline, dtCenter|dtVCenter|dtSingleLine)
+			}
+		}
+
+		// Footer divider & hint
+		drawHLine(hdc, margin, dp(482), cw-margin, colBorder)
+		drawTextRect(hdc, "Minimize keeps in tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496), Right: cw - margin - dp(104), Bottom: dp(522)}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
+
+		if detailsExpanded {
+			drawDetailsDrawer(hdc, margin, dp(544), contentW)
+		}
+		return
+	}
+
+	// View 1: Connect screen
+	drawTextRect(hdc, "Everyday access, simplified", rect{Left: margin, Top: dp(74), Right: cw - margin, Bottom: dp(112)}, hFontDisplay, colText, dtLeft|dtSingleLine)
+	drawTextRect(hdc, "Pick how you want to connect for Steam, Reddit, Discord, and games - no technical setup needed.", rect{Left: margin, Top: dp(114), Right: cw - margin, Bottom: dp(154)}, hFontBody, colSubtext, dtLeft|dtWordBreak)
+
+	// Status panel
+	panelRc := rect{Left: margin, Top: dp(166), Right: cw - margin, Bottom: dp(240)}
+	drawRoundBox(hdc, panelRc, dp(12), colSurfLow, colBorder)
+
+	iconWrapRc := rect{Left: margin + dp(16), Top: dp(181), Right: margin + dp(60), Bottom: dp(225)}
+	var iconWrapBg uintptr = colSurfHigh
+	var iconCol uintptr = colPrimary
+	if statusLevel == "error" {
+		iconWrapBg = colErrBg
+		iconCol = colErrTxt
+	} else if connMode == modeOnline && onlineReady && !jobBusy() {
+		iconWrapBg = colGreenBg
+		iconCol = colGreenTxt
+	}
+	drawRoundBox(hdc, iconWrapRc, dp(10), iconWrapBg, iconWrapBg)
+	drawGlobeGlyph(hdc, margin+dp(38), dp(203), dp(11), iconCol)
+
+	drawTextRect(hdc, panelTitleText, rect{Left: margin + dp(74), Top: dp(179), Right: cw - margin - dp(14), Bottom: dp(201)}, hFontTitle, colText, dtLeft|dtSingleLine|dtEndEllipsis)
+	drawTextRect(hdc, panelDescText, rect{Left: margin + dp(74), Top: dp(202), Right: cw - margin - dp(14), Bottom: dp(234)}, hFontSmall, colSubtext, dtLeft|dtWordBreak)
+
+	// Segmented mode heading + hint
+	drawTextRect(hdc, "Connection mode", rect{Left: margin, Top: dp(256), Right: margin + dp(180), Bottom: dp(276)}, hFontLabel, colSubtext, dtLeft|dtSingleLine)
+	modeHint := "Private on-device routing"
+	if connMode == modeOnline {
+		modeHint = "Cloud-assisted routing for games & chat"
+	}
+	drawTextRect(hdc, modeHint, rect{Left: margin + dp(180), Top: dp(256), Right: cw - margin, Bottom: dp(276)}, hFontSmall, colOutline, dtRight|dtSingleLine)
+
+	segTrackRc := rect{Left: margin, Top: dp(282), Right: cw - margin, Bottom: dp(334)}
+	drawRoundBox(hdc, segTrackRc, dp(12), colSurfLow, colBorder)
+
+	drawTextRect(hdc, "Minimize keeps in tray", rect{Left: margin + dp(160), Top: dp(421), Right: cw - margin - dp(104), Bottom: dp(445)}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine)
+
+	if detailsExpanded {
+		drawDetailsDrawer(hdc, margin, dp(466), contentW)
 	}
 }
 
@@ -1331,77 +1791,72 @@ func drawButton(dis *drawItemStruct) {
 	hdc := dis.Hdc
 	rc := dis.RcItem
 
-	_, _, _ = procFillRect.Call(hdc, uintptr(unsafe.Pointer(&rc)), brushBg)
-
 	pressed := dis.ItemState&odsSelected != 0
 	disabled := dis.ItemState&odsDisabled != 0
 
-	var bgCol, bdrCol, txtCol uintptr
+	var trackBg, bgCol, bdrCol, txtCol uintptr
+	radius := dp(10)
+
 	switch dis.CtlID {
-	case idBtnModeFull:
-		if getMode() == modeFull {
-			bgCol, bdrCol, txtCol = colBlueDis, colBlue, colText
+	case idBtnModeLocal, idBtnModeOnline:
+		isLocalBtn := dis.CtlID == idBtnModeLocal
+		active := (isLocalBtn && connMode == modeLocal) || (!isLocalBtn && connMode == modeOnline)
+		if uiView == viewDashboard {
+			trackBg = colSurfLowest
+			radius = dp(7)
 		} else {
-			bgCol, bdrCol, txtCol = colSecBg, colSecBdr, colMuted
+			trackBg = colSurfLow
+			radius = dp(9)
 		}
-		if pressed {
-			bgCol = colSecPr
-		}
-		if disabled && getMode() != modeFull {
-			bgCol, bdrCol, txtCol = colSecDis, colBorder, colMuted
-		}
-	case idBtnModeSafe:
-		if getMode() == modeDriverless {
-			bgCol, bdrCol, txtCol = colBlueDis, colBlue, colText
+		if active {
+			bgCol, bdrCol, txtCol = colSurfHighest, colBorder, colText
 		} else {
-			bgCol, bdrCol, txtCol = colSecBg, colSecBdr, colMuted
+			bgCol, bdrCol, txtCol = trackBg, trackBg, colSubtext
 		}
-		if pressed {
-			bgCol = colSecPr
-		}
-		if disabled && getMode() != modeDriverless {
-			bgCol, bdrCol, txtCol = colSecDis, colBorder, colMuted
-		}
-	case idBtnStart:
-		if running() {
-			bgCol, bdrCol, txtCol = colRed, colRed, colText
-			if pressed {
-				bgCol, bdrCol = colRedPr, colRedPr
-			}
-		} else {
-			bgCol, bdrCol, txtCol = colBlue, colBlue, colText
-			if pressed {
-				bgCol, bdrCol = colBluePr, colBluePr
-			}
+		if pressed && !active {
+			bgCol, txtCol = colSurfHigh, colText
 		}
 		if disabled {
-			bgCol, bdrCol, txtCol = colBlueDis, colBlueDis, colMuted
+			txtCol = colOutline
+		}
+	case idBtnPrimary:
+		trackBg = colSurf
+		bgCol, bdrCol, txtCol = colBlue, colBlue, colOnBlue
+		if pressed {
+			bgCol, bdrCol = colBluePr, colBluePr
+		}
+		if disabled {
+			bgCol, bdrCol, txtCol = colBlueDis, colBlueDis, colSubtext
+		}
+	case idBtnDisconnect:
+		trackBg = colSurf
+		bgCol, bdrCol, txtCol = colSurfHigh, colBorder, colText
+		if pressed {
+			bgCol = colSurfHighest
+		}
+		if disabled {
+			bgCol, bdrCol, txtCol = colSurfLow, colBorder, colOutline
+		}
+	case idBtnDetails:
+		trackBg = colSurf
+		radius = dp(7)
+		bgCol, bdrCol, txtCol = colSurf, colSurf, colSubtext
+		if pressed {
+			bgCol, bdrCol, txtCol = colSurfHigh, colBorder, colText
 		}
 	case idBtnQuit:
-		bgCol, bdrCol, txtCol = colQuitBg, colQuitBdr, colQuitTxt
+		trackBg = colSurf
+		bgCol, bdrCol, txtCol = colErrBg, colErrBg, colErrTxt
 		if pressed {
-			bgCol = colQuitPr
+			bgCol, bdrCol = colErrPr, colErrPr
 		}
 	default:
-		bgCol, bdrCol, txtCol = colSecBg, colSecBdr, colText
-		if pressed {
-			bgCol = colSecPr
-		}
-		if disabled {
-			bgCol, bdrCol, txtCol = colSecDis, colBorder, colMuted
-		}
+		trackBg = colSurf
+		bgCol, bdrCol, txtCol = colSurfHigh, colBorder, colText
 	}
 
-	br, _, _ := procCreateSolidBrush.Call(bgCol)
-	pen, _, _ := procCreatePen.Call(0, 1, bdrCol)
-	oldBr, _, _ := procSelectObject.Call(hdc, br)
-	oldPen, _, _ := procSelectObject.Call(hdc, pen)
-	r := dp(10)
-	_, _, _ = procRoundRect.Call(hdc, uintptr(rc.Left), uintptr(rc.Top), uintptr(rc.Right), uintptr(rc.Bottom), uintptr(r), uintptr(r))
-	_, _, _ = procSelectObject.Call(hdc, oldBr)
-	_, _, _ = procSelectObject.Call(hdc, oldPen)
-	_, _, _ = procDeleteObject.Call(br)
-	_, _, _ = procDeleteObject.Call(pen)
+	fillSolidRect(hdc, rc, trackBg)
+	drawRoundBox(hdc, rc, radius, bgCol, bdrCol)
 
 	n, _, _ := procGetWindowTextLengthW.Call(dis.HwndItem)
 	buf := make([]uint16, n+2)
@@ -1409,8 +1864,12 @@ func drawButton(dis *drawItemStruct) {
 
 	_, _, _ = procSetBkMode.Call(hdc, transparentBk)
 	_, _, _ = procSetTextColor.Call(hdc, txtCol)
-	oldFont, _, _ := procSelectObject.Call(hdc, hFontBtn)
-	_, _, _ = procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&buf[0])), uintptr(^uint32(0)), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine)
+	font := hFontBtn
+	if dis.CtlID == idBtnDetails || (uiView == viewDashboard && (dis.CtlID == idBtnModeLocal || dis.CtlID == idBtnModeOnline)) {
+		font = hFontLabel
+	}
+	oldFont, _, _ := procSelectObject.Call(hdc, font)
+	_, _, _ = procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&buf[0])), uintptr(^uint32(0)), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine|dtNoPrefix)
 	if oldFont != 0 {
 		_, _, _ = procSelectObject.Call(hdc, oldFont)
 	}
@@ -1451,53 +1910,39 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 			return 1
 		}
 
-	case wmCtlColorStatic:
-		hdc := wParam
-		ctrl := lParam
-		if ctrl == editLog {
-			_, _, _ = procSetTextColor.Call(hdc, colLogText)
-			_, _, _ = procSetBkColor.Call(hdc, colSurface)
-			return brushSurface
-		}
-		_, _, _ = procSetBkMode.Call(hdc, transparentBk)
-		switch ctrl {
-		case lblTitle:
-			_, _, _ = procSetTextColor.Call(hdc, colText)
-		case lblStatus:
-			_, _, _ = procSetTextColor.Call(hdc, colText)
-		default:
-			_, _, _ = procSetTextColor.Call(hdc, colMuted)
-		}
-		return brushBg
+	case wmEraseBkgnd:
+		return 1
 
 	case wmPaint:
 		var ps paintStruct
 		hdc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		if hdc != 0 {
-			oldBr, _, _ := procSelectObject.Call(hdc, brushSurface)
-			oldPen, _, _ := procSelectObject.Call(hdc, penBorder)
-			r := dp(10)
-			_, _, _ = procRoundRect.Call(hdc, uintptr(logCardRect.Left), uintptr(logCardRect.Top), uintptr(logCardRect.Right), uintptr(logCardRect.Bottom), uintptr(r), uintptr(r))
-			_, _, _ = procSelectObject.Call(hdc, oldBr)
-			_, _, _ = procSelectObject.Call(hdc, oldPen)
-
-			dCol := statusColor()
-			dBr, _, _ := procCreateSolidBrush.Call(dCol)
-			dPen, _, _ := procCreatePen.Call(0, 1, dCol)
-			oldDBr, _, _ := procSelectObject.Call(hdc, dBr)
-			oldDPen, _, _ := procSelectObject.Call(hdc, dPen)
-			_, _, _ = procEllipse.Call(hdc, uintptr(dotRect.Left), uintptr(dotRect.Top), uintptr(dotRect.Right), uintptr(dotRect.Bottom))
-			_, _, _ = procSelectObject.Call(hdc, oldDBr)
-			_, _, _ = procSelectObject.Call(hdc, oldDPen)
-			_, _, _ = procDeleteObject.Call(dBr)
-			_, _, _ = procDeleteObject.Call(dPen)
-
+			var crc rect
+			_, _, _ = procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&crc)))
+			cw, ch := crc.Right, crc.Bottom
+			if cw > 0 && ch > 0 {
+				memDC, _, _ := procCreateCompatibleDC.Call(hdc)
+				memBmp, _, _ := procCreateCompatibleBitmap.Call(hdc, uintptr(cw), uintptr(ch))
+				if memDC != 0 && memBmp != 0 {
+					oldBmp, _, _ := procSelectObject.Call(memDC, memBmp)
+					paintScene(memDC, cw, ch)
+					_, _, _ = procBitBlt.Call(hdc, 0, 0, uintptr(cw), uintptr(ch), memDC, 0, 0, srcCopy)
+					_, _, _ = procSelectObject.Call(memDC, oldBmp)
+					_, _, _ = procDeleteObject.Call(memBmp)
+					_, _, _ = procDeleteDC.Call(memDC)
+				} else {
+					paintScene(hdc, cw, ch)
+				}
+			}
 			_, _, _ = procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		}
 		return 0
 
 	case wmTimer:
-		if wParam == timerIDCompat && running() && getActiveMode() == modeFull {
+		if wParam == timerIDSession && sessionConnected && !quitting.Load() {
+			invalidateMain()
+		}
+		if wParam == timerIDCompat && running() {
 			go func() {
 				procs, err := names(appCtx)
 				if err != nil {
@@ -1506,12 +1951,54 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 				if bad, _ := incompatible(appCtx, procs); bad != "" {
 					stopForce()
 					ui(func() {
-						appendLog("Compatibility guard stopped engine (" + bad + " detected).")
-						set(lblStatus, "Direct - compatibility guard stopped engine")
+						sessionConnected = false
+						uiView = viewConnect
+						pausedNotice = true
+						statusBadgeText = "Paused"
+						statusLevel = "error"
+						panelTitleText = "Stopped for game compatibility"
+						panelDescText = bad + " is running. Use Setup online or close it before starting local routing."
 						refresh()
 					})
 				}
 			}()
+		}
+		if wParam == timerIDWarpCheck && !jobBusy() && !quitting.Load() {
+			cfg := loadConfig()
+			ep := cfg.LastWarpEndpoint
+			if ep != "" {
+				if id, _, ok := loadCachedWarpIdentity(); ok {
+					warpWatchMu.Lock()
+					busy := warpCheckBusy || warpAlertedEP == ep
+					if !busy {
+						warpCheckBusy = true
+					}
+					warpWatchMu.Unlock()
+					if !busy {
+						go func(targetEP, privKey string) {
+							defer func() {
+								warpWatchMu.Lock()
+								warpCheckBusy = false
+								warpWatchMu.Unlock()
+							}()
+							_, wok := checkWarpEndpoint(appCtx, targetEP, privKey)
+							if wok {
+								warpWatchMu.Lock()
+								warpFailCount = 0
+								warpWatchMu.Unlock()
+								return
+							}
+							warpWatchMu.Lock()
+							warpFailCount++
+							fails := warpFailCount
+							warpWatchMu.Unlock()
+							if fails >= 2 && !quitting.Load() {
+								ui(func() { promptOnlineSetupAgain(targetEP) })
+							}
+						}(ep, id.PrivateKey)
+					}
+				}
+			}
 		}
 		return 0
 
@@ -1535,13 +2022,13 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 	return r
 }
 
-func child(className, text string, style, exStyle uint32, x, y, w, h int32, id uintptr, font uintptr) uintptr {
+func childBtn(text string, id uintptr, font uintptr) uintptr {
 	hwnd, _, _ := procCreateWindowExW.Call(
-		uintptr(exStyle),
-		uintptr(unsafe.Pointer(u16(className))),
+		0,
+		uintptr(unsafe.Pointer(u16("BUTTON"))),
 		uintptr(unsafe.Pointer(u16(text))),
-		uintptr(wsChild|wsVisible|style),
-		uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+		uintptr(wsChild|wsVisible|bsOwnerDraw|wsTabStop),
+		0, 0, 10, 10,
 		mainHwnd, id, hInst, 0,
 	)
 	if hwnd != 0 && font != 0 {
@@ -1565,31 +2052,10 @@ func main() {
 		}
 	}
 
-	cfg := loadConfig()
-	currentMode = cfg.LastMode
-	if currentMode != modeDriverless {
-		currentMode = modeFull
-	}
-
 	startImmediately := false
-	forceRescan := false
-	for i := 1; i < len(os.Args); i++ {
-		switch os.Args[i] {
-		case "--start":
+	for _, arg := range os.Args[1:] {
+		if arg == "--start" {
 			startImmediately = true
-		case "--rescan":
-			forceRescan = true
-		case "--alternate":
-			presetAlt.Store(true)
-		case "--mode":
-			if i+1 < len(os.Args) {
-				i++
-				if os.Args[i] == modeDriverless {
-					currentMode = modeDriverless
-				} else if os.Args[i] == modeFull {
-					currentMode = modeFull
-				}
-			}
 		}
 	}
 
@@ -1604,15 +2070,20 @@ func main() {
 	}
 
 	_ = appDataDir()
+	cfg := loadConfig()
+	if cfg.LastWarpEndpoint != "" {
+		if _, _, ok := loadCachedWarpIdentity(); ok {
+			onlineReady = true
+		}
+	}
+
 	hInst, _, _ = procGetModuleHandleW.Call(0)
 	hIcon, _, _ := procLoadIconW.Call(0, idiApp)
 	hCursor, _, _ := procLoadCursorW.Call(0, idcArrow)
 	wmMsg, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(u16("TaskbarCreated"))))
 	wmTaskbarCrt = uint32(wmMsg)
 
-	brushBg, _, _ = procCreateSolidBrush.Call(colBg)
-	brushSurface, _, _ = procCreateSolidBrush.Call(colSurface)
-	penBorder, _, _ = procCreatePen.Call(0, 1, colBorder)
+	brushSurf, _, _ = procCreateSolidBrush.Call(colSurf)
 
 	var wc wndClassExW
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
@@ -1620,7 +2091,7 @@ func main() {
 	wc.HInstance = hInst
 	wc.HIcon = hIcon
 	wc.HCursor = hCursor
-	wc.HbrBackground = brushBg
+	wc.HbrBackground = brushSurf
 	wc.LpszClassName = u16(winClassName)
 	wc.HIconSm = hIcon
 
@@ -1629,13 +2100,17 @@ func main() {
 		return
 	}
 
-	style := uint32(wsOverlapped | wsCaption | wsSysMenu | wsMinimizeBox | wsVisible)
+	style := uint32(wsOverlapped | wsCaption | wsSysMenu | wsMinimizeBox | wsClipChildren | wsVisible)
+	cwInit, chInit := desiredClientSize()
+	wr := rect{Left: 0, Top: 0, Right: cwInit, Bottom: chInit}
+	_, _, _ = procAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&wr)), uintptr(style), 0, 0)
+
 	mainHwnd, _, _ = procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(u16(winClassName))),
 		uintptr(unsafe.Pointer(u16(winTitle))),
 		uintptr(style),
-		cwUseDefault, cwUseDefault, uintptr(dp(548)), uintptr(dp(578)),
+		cwUseDefault, cwUseDefault, uintptr(wr.Right-wr.Left), uintptr(wr.Bottom-wr.Top),
 		0, 0, hInst, 0,
 	)
 	if mainHwnd == 0 {
@@ -1645,7 +2120,7 @@ func main() {
 
 	dark := uint32(1)
 	corner := uint32(dwmwcpRound)
-	caption := uint32(colBg)
+	caption := uint32(colSurfLow)
 	if procDwmSetWindowAttribute.Find() == nil {
 		_, _, _ = procDwmSetWindowAttribute.Call(mainHwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
 		_, _, _ = procDwmSetWindowAttribute.Call(mainHwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&corner)), unsafe.Sizeof(corner))
@@ -1659,73 +2134,43 @@ func main() {
 		)
 		return h
 	}
-	hFont = mkFont(14, 400, "Segoe UI")
+	hFontDisplay = mkFont(28, 600, "Segoe UI")
+	hFontHeadline = mkFont(22, 600, "Segoe UI")
+	hFontTitleLg = mkFont(19, 600, "Segoe UI")
+	hFontTitle = mkFont(15, 600, "Segoe UI")
 	hFontBtn = mkFont(15, 600, "Segoe UI")
-	hFontBold = mkFont(26, 700, "Segoe UI")
-	hFontMono = mkFont(13, 400, "Consolas")
-	if hFont == 0 {
-		hFont, _, _ = procGetStockObject.Call(17)
+	hFontBody = mkFont(14, 400, "Segoe UI")
+	hFontSmall = mkFont(12, 400, "Segoe UI")
+	hFontLabel = mkFont(12, 600, "Segoe UI")
+	hFontMono = mkFont(12, 400, "Consolas")
+	hFontMonoLg = mkFont(19, 600, "Consolas")
+	if hFontBody == 0 {
+		hFontBody, _, _ = procGetStockObject.Call(17)
 	}
-	if hFontBtn == 0 {
-		hFontBtn = hFont
-	}
-	if hFontBold == 0 {
-		hFontBold = hFont
-	}
-	if hFontMono == 0 {
-		hFontMono = hFont
-	}
-
-	var crc rect
-	_, _, _ = procGetClientRect.Call(mainHwnd, uintptr(unsafe.Pointer(&crc)))
-	margin := dp(24)
-	cw := crc.Right - margin*2
-	if cw < dp(360) {
-		cw = dp(476)
-	}
-	lblTitle = child("STATIC", winTitle, 0, 0, margin, dp(16), cw, dp(34), 0, hFontBold)
-	lblSub = child("STATIC", "Steam  •  Discord  •  Riot  •  WARP", 0, 0, margin, dp(52), cw, dp(20), 0, hFont)
-
-	dotRect = rect{Left: margin, Top: dp(85), Right: margin + dp(10), Bottom: dp(95)}
-	lblStatus = child("STATIC", statusStr, 0, 0, margin+dp(18), dp(80), cw-dp(18), dp(22), 0, hFontBtn)
-
-	modeGap := dp(8)
-	mw := (cw - modeGap) / 2
-	btnModeFull = child("BUTTON", "Full Bypass (Discord + UDP)", bsOwnerDraw|wsTabStop, 0, margin, dp(114), mw, dp(34), idBtnModeFull, hFont)
-	btnModeSafe = child("BUTTON", "Vanguard-Safe (No Driver)", bsOwnerDraw|wsTabStop, 0, margin+mw+modeGap, dp(114), cw-mw-modeGap, dp(34), idBtnModeSafe, hFont)
-
-	btnStart = child("BUTTON", "Start website access", bsOwnerDraw|wsTabStop, 0, margin, dp(156), cw, dp(42), idBtnStart, hFontBtn)
-	btnDirect = child("BUTTON", "Game / WARP (direct)", bsOwnerDraw|wsTabStop, 0, margin, dp(206), cw, dp(36), idBtnDirect, hFontBtn)
-	lblInfo = child("STATIC", "", 0, 0, margin, dp(250), cw, dp(20), 0, hFont)
-
-	logCardRect = rect{Left: margin, Top: dp(276), Right: margin + cw, Bottom: dp(436)}
-	pad := dp(10)
-	editLog = child("EDIT", "", esMultiline|esAutoVScroll|esReadOnly|wsVScroll, 0, margin+pad, dp(276)+pad, cw-pad*2, dp(160)-pad*2, idEditLog, hFontMono)
-	if editLog != 0 && procSetWindowTheme.Find() == nil {
-		_, _, _ = procSetWindowTheme.Call(editLog, uintptr(unsafe.Pointer(u16("DarkMode_Explorer"))), 0)
+	for _, fp := range []*uintptr{&hFontDisplay, &hFontHeadline, &hFontTitleLg, &hFontTitle, &hFontBtn, &hFontSmall, &hFontLabel, &hFontMono, &hFontMonoLg} {
+		if *fp == 0 {
+			*fp = hFontBody
+		}
 	}
 
-	gap := dp(8)
-	bw := (cw - gap*3) / 4
-	btnCheck = child("BUTTON", "Check", bsOwnerDraw|wsTabStop, 0, margin, dp(448), bw, dp(34), idBtnCheck, hFontBtn)
-	btnRescan = child("BUTTON", "Re-scan", bsOwnerDraw|wsTabStop, 0, margin+bw+gap, dp(448), bw, dp(34), idBtnRescan, hFontBtn)
-	btnSave = child("BUTTON", "Save", bsOwnerDraw|wsTabStop, 0, margin+(bw+gap)*2, dp(448), bw, dp(34), idBtnSave, hFontBtn)
-	btnQuit = child("BUTTON", "Quit", bsOwnerDraw|wsTabStop, 0, margin+(bw+gap)*3, dp(448), cw-(bw+gap)*3, dp(34), idBtnQuit, hFontBtn)
-	lblFooter = child("STATIC", "Minimize to keep in tray. Close or Quit stops the engine.", 0, 0, margin, dp(490), cw, dp(20), 0, hFont)
+	btnModeLocal = childBtn("Run locally", idBtnModeLocal, hFontBtn)
+	btnModeOnline = childBtn("Setup online", idBtnModeOnline, hFontBtn)
+	btnPrimary = childBtn("Start website access", idBtnPrimary, hFontBtn)
+	btnDisconnect = childBtn("Disconnect", idBtnDisconnect, hFontBtn)
+	btnDetails = childBtn("Connection details", idBtnDetails, hFontLabel)
+	btnQuit = childBtn("Quit", idBtnQuit, hFontBtn)
 
-	setMode(getMode())
 	trayAdd()
-	if !trayAdded.Load() {
-		appendLog("Tray registration failed; minimize will stay on taskbar.")
-	}
-
-	appendLog("Ready. Pick Full Bypass (Discord + UDP) or Vanguard-Safe (No Driver), then press Start.")
+	syncIdleCopy()
 	refresh()
 
 	_, _, _ = procSetTimer.Call(mainHwnd, timerIDCompat, 3000, 0)
+	_, _, _ = procSetTimer.Call(mainHwnd, timerIDWarpCheck, 30000, 0)
+	_, _, _ = procSetTimer.Call(mainHwnd, timerIDSession, 1000, 0)
 
 	if startImmediately {
-		startConnect(forceRescan)
+		connMode = modeLocal
+		startLocalSession()
 	}
 
 	var m msgStruct

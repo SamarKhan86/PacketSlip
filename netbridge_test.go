@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,7 +136,6 @@ func TestExtractEmbeddedEngines(t *testing.T) {
 	engines := map[string][]string{
 		"goodbyedpi": {"goodbyedpi.exe", "WinDivert.dll", "WinDivert64.sys"},
 		"zapret":     {"winws.exe", "cygwin1.dll", "WinDivert.dll", "WinDivert64.sys"},
-		"byedpi":     {"ciadpi.exe"},
 	}
 	for eng, files := range engines {
 		dir := filepath.Join(t.TempDir(), eng)
@@ -170,9 +172,8 @@ func TestScoreResults(t *testing.T) {
 func TestConfigRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	want := appConfig{
-		FullStrategyID:       "zapret-discord-1",
-		DriverlessStrategyID: "byedpi-split",
-		LastMode:             modeDriverless,
+		FullStrategyID:   "gdpi-5-ttl",
+		LastWarpEndpoint: "188.114.97.135:8886",
 	}
 	if err := saveConfigTo(path, want); err != nil {
 		t.Fatalf("saveConfigTo failed: %v", err)
@@ -180,5 +181,52 @@ func TestConfigRoundTrip(t *testing.T) {
 	got := loadConfigFrom(path)
 	if got != want {
 		t.Fatalf("loadConfigFrom = %+v, want %+v", got, want)
+	}
+}
+
+func TestBuildWireGuardHandshakeInit(t *testing.T) {
+	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privB64 := base64.StdEncoding.EncodeToString(priv.Bytes())
+	pkt, err := buildWireGuardHandshakeInit(privB64, warpServerPubKey)
+	if err != nil {
+		t.Fatalf("buildWireGuardHandshakeInit failed: %v", err)
+	}
+	if len(pkt) != 148 {
+		t.Fatalf("packet length = %d, want 148", len(pkt))
+	}
+	if pkt[0] != 1 {
+		t.Fatalf("message type = %d, want 1", pkt[0])
+	}
+	allZeroMAC1 := true
+	for _, b := range pkt[116:132] {
+		if b != 0 {
+			allZeroMAC1 = false
+			break
+		}
+	}
+	if allZeroMAC1 {
+		t.Fatal("MAC1 should not be all zeros")
+	}
+}
+
+func TestFormatAmneziaWGConfig(t *testing.T) {
+	conf := formatAmneziaWGConfig("TESTPRIVKEY=", "172.16.0.2/32", "188.114.97.135:8886")
+	for _, want := range []string{
+		"PrivateKey = TESTPRIVKEY=",
+		"Address = 172.16.0.2/32",
+		"Jc = 5",
+		"Jmin = 50",
+		"Jmax = 100",
+		"H1 = 1",
+		"H4 = 4",
+		"PublicKey = " + warpServerPubKey,
+		"Endpoint = 188.114.97.135:8886",
+	} {
+		if !strings.Contains(conf, want) {
+			t.Fatalf("config missing %q:\n%s", want, conf)
+		}
 	}
 }

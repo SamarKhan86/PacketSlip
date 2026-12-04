@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,10 +30,6 @@ var probeTargets = []probeTarget{
 }
 
 func probeAccess(ctx context.Context, target probeTarget) probeResult {
-	return probeAccessWithProxy(ctx, target, "")
-}
-
-func probeAccessWithProxy(ctx context.Context, target probeTarget, proxyURL string) probeResult {
 	res := probeResult{
 		Name: target.Name,
 		Host: target.Host,
@@ -44,20 +39,13 @@ func probeAccessWithProxy(ctx context.Context, target probeTarget, proxyURL stri
 	pctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 
-	if proxyURL == "" {
-		if _, err := net.DefaultResolver.LookupHost(pctx, target.Host); err != nil {
-			res.Message = "DNS failed: " + err.Error()
-			return res
-		}
+	if _, err := net.DefaultResolver.LookupHost(pctx, target.Host); err != nil {
+		res.Message = "DNS failed: " + err.Error()
+		return res
 	}
 
 	tr := &http.Transport{
 		DisableKeepAlives: true,
-	}
-	if proxyURL != "" {
-		if pu, err := url.Parse(proxyURL); err == nil {
-			tr.Proxy = http.ProxyURL(pu)
-		}
 	}
 	defer tr.CloseIdleConnections()
 
@@ -90,17 +78,13 @@ func probeAccessWithProxy(ctx context.Context, target probeTarget, proxyURL stri
 }
 
 func checkAccess(ctx context.Context) []probeResult {
-	return checkAccessWithProxy(ctx, "")
-}
-
-func checkAccessWithProxy(ctx context.Context, proxyURL string) []probeResult {
 	results := make([]probeResult, len(probeTargets))
 	var wg sync.WaitGroup
 	for i, t := range probeTargets {
 		wg.Add(1)
 		go func(idx int, target probeTarget) {
 			defer wg.Done()
-			results[idx] = probeAccessWithProxy(ctx, target, proxyURL)
+			results[idx] = probeAccess(ctx, target)
 		}(i, t)
 	}
 	wg.Wait()
@@ -127,9 +111,9 @@ func tryStrategy(ctx context.Context, st strategy, dataDir string, beforeOK int,
 		return false, nil, 0, err
 	}
 
-	setStatus("Testing " + st.Name + "...")
+	setStatus("Optimizing local route...")
 	logLine("Testing " + st.Name + "...")
-	if err := beginEngine(ctx, exePath, st.Args, runDir, st.Mode == modeFull); err != nil {
+	if err := begin(ctx, exePath, st.Args, runDir); err != nil {
 		_ = os.RemoveAll(runDir)
 		return false, nil, 0, err
 	}
@@ -147,21 +131,14 @@ func tryStrategy(ctx context.Context, st strategy, dataDir string, beforeOK int,
 		return false, nil, 0, nil
 	}
 
-	if st.Mode == modeFull {
-		if procs, perr := names(ctx); perr == nil {
-			if bad, _ := incompatible(ctx, procs); bad != "" {
-				stopForce()
-				return false, nil, 0, fmt.Errorf("Direct - compatibility guard stopped engine (%s)", bad)
-			}
+	if procs, perr := names(ctx); perr == nil {
+		if bad, _ := incompatible(ctx, procs); bad != "" {
+			stopForce()
+			return false, nil, 0, fmt.Errorf("Compatibility guard paused setup (%s)", bad)
 		}
 	}
 
-	probeProxy := ""
-	if st.Mode == modeDriverless {
-		probeProxy = driverlessProxyURL
-	}
-
-	after := checkAccessWithProxy(ctx, probeProxy)
+	after := checkAccess(ctx)
 	if err := ctx.Err(); err != nil {
 		stopForce()
 		return false, nil, 0, err
@@ -177,7 +154,7 @@ func tryStrategy(ctx context.Context, st strategy, dataDir string, beforeOK int,
 		return false, after, 0, nil
 	}
 
-	if st.Mode == modeFull && directSpeed.OK {
+	if directSpeed.OK {
 		logLine("Comparing connection performance...")
 		s1 := speedCheck(ctx)
 		logLine("Engine speed: " + s1.String())
@@ -213,7 +190,7 @@ func launchFinalStrategy(ctx context.Context, st strategy, dataDir string) error
 		_ = os.RemoveAll(runDir)
 		return err
 	}
-	if err := beginEngine(ctx, exePath, st.Args, runDir, st.Mode == modeFull); err != nil {
+	if err := begin(ctx, exePath, st.Args, runDir); err != nil {
 		_ = os.RemoveAll(runDir)
 		return err
 	}
@@ -225,12 +202,12 @@ func launchFinalStrategy(ctx context.Context, st strategy, dataDir string) error
 	}
 	if !running() {
 		stopOnlyEngine()
-		return fmt.Errorf("selected engine (%s) exited immediately", st.Name)
+		return fmt.Errorf("local routing process exited unexpectedly")
 	}
 	return nil
 }
 
-func autoConnect(ctx context.Context, mode string, forceRescan bool) (string, string, error) {
+func autoConnect(ctx context.Context, forceRescan bool) (string, string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
@@ -248,31 +225,26 @@ func autoConnect(ctx context.Context, mode string, forceRescan bool) (string, st
 		return "direct", msg, nil
 	}
 
-	if mode == modeFull {
-		if procs, err := names(ctx); err == nil {
-			if bad, why := incompatible(ctx, procs); bad != "" {
-				return "", "", fmt.Errorf("%s is active; switch to Vanguard-Safe mode or Direct (%s)", bad, why)
-			}
-			if (procs["goodbyedpi.exe"] || procs["winws.exe"]) && !running() {
-				return "", "", fmt.Errorf("Another DPI engine process is running. Close it separately.")
-			}
+	if procs, err := names(ctx); err == nil {
+		if bad, _ := incompatible(ctx, procs); bad != "" {
+			return "", "", fmt.Errorf("%s is active; close it or use Setup online", bad)
+		}
+		if (procs["goodbyedpi.exe"] || procs["winws.exe"]) && !running() {
+			return "", "", fmt.Errorf("Another network routing process is already running.")
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
 
-	var directSpeed speedSample
-	if mode == modeFull {
-		logLine("Checking optional speed baseline...")
-		directSpeed = speedCheck(ctx)
-		if err := ctx.Err(); err != nil {
-			return "", "", err
-		}
-		logLine("Direct speed: " + directSpeed.String())
-		if !directSpeed.OK {
-			logLine("Speed sample unavailable; continuing connection checks.")
-		}
+	logLine("Checking optional speed baseline...")
+	directSpeed := speedCheck(ctx)
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
+	logLine("Direct speed: " + directSpeed.String())
+	if !directSpeed.OK {
+		logLine("Speed sample unavailable; continuing connection checks.")
 	}
 
 	dataDir := appDataDir()
@@ -280,31 +252,19 @@ func autoConnect(ctx context.Context, mode string, forceRescan bool) (string, st
 	cfg := loadConfig()
 
 	if !forceRescan {
-		savedID := cfg.FullStrategyID
-		if mode == modeDriverless {
-			savedID = cfg.DriverlessStrategyID
-		}
-		if saved, ok := findStrategyByID(mode, savedID); ok {
+		if saved, ok := findStrategyByID(cfg.FullStrategyID); ok {
 			logLine("Trying saved strategy: " + saved.Name)
 			okRun, after, _, err := tryStrategy(ctx, saved, dataDir, beforeOK, beforeControlOK, directSpeed)
 			if err != nil {
 				return "", "", err
 			}
 			if okRun {
-				if mode == modeDriverless {
-					if err := enableSystemProxy(driverlessProxyAddr); err != nil {
-						stopForce()
-						return "", "", err
-					}
-				}
 				afterOK := 0
 				for _, r := range after {
 					if r.OK {
 						afterOK++
 					}
 				}
-				cfg.LastMode = mode
-				_ = saveConfig(cfg)
 				status := fmt.Sprintf("RUNNING (%s) - %d/%d HTTPS OK", saved.Name, afterOK, len(after))
 				return saved.Name, status, nil
 			}
@@ -317,7 +277,7 @@ func autoConnect(ctx context.Context, mode string, forceRescan bool) (string, st
 	bestScore := -1
 	bestRunning := false
 
-	for _, cand := range strategiesForMode(mode) {
+	for _, cand := range fullStrategies {
 		if err := ctx.Err(); err != nil {
 			stopForce()
 			return "", "", err
@@ -350,11 +310,11 @@ func autoConnect(ctx context.Context, mode string, forceRescan bool) (string, st
 
 	if bestStrategy == nil {
 		stopForce()
-		return "", "", fmt.Errorf("No strategy improved HTTPS access without breaking Google control.")
+		return "", "", fmt.Errorf("Could not find a working local route on this network.")
 	}
 
 	if !bestRunning {
-		setStatus("Activating " + bestStrategy.Name + "...")
+		setStatus("Activating local route...")
 		logLine("Activating best strategy: " + bestStrategy.Name)
 		if err := launchFinalStrategy(ctx, *bestStrategy, dataDir); err != nil {
 			stopForce()
@@ -362,19 +322,7 @@ func autoConnect(ctx context.Context, mode string, forceRescan bool) (string, st
 		}
 	}
 
-	if mode == modeDriverless {
-		if err := enableSystemProxy(driverlessProxyAddr); err != nil {
-			stopForce()
-			return "", "", err
-		}
-	}
-
-	if mode == modeDriverless {
-		cfg.DriverlessStrategyID = bestStrategy.ID
-	} else {
-		cfg.FullStrategyID = bestStrategy.ID
-	}
-	cfg.LastMode = mode
+	cfg.FullStrategyID = bestStrategy.ID
 	_ = saveConfig(cfg)
 
 	afterOK := 0

@@ -7,9 +7,8 @@ import (
 )
 
 type appConfig struct {
-	FullStrategyID       string `json:"full_strategy_id"`
-	DriverlessStrategyID string `json:"driverless_strategy_id"`
-	LastMode             string `json:"last_mode"`
+	FullStrategyID   string `json:"full_strategy_id"`
+	LastWarpEndpoint string `json:"last_warp_endpoint"`
 }
 
 func configPath() string {
@@ -19,14 +18,11 @@ func configPath() string {
 func loadConfigFrom(path string) appConfig {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return appConfig{LastMode: modeFull}
+		return appConfig{}
 	}
 	var cfg appConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return appConfig{LastMode: modeFull}
-	}
-	if cfg.LastMode != modeFull && cfg.LastMode != modeDriverless {
-		cfg.LastMode = modeFull
+		return appConfig{}
 	}
 	return cfg
 }
