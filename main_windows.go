@@ -384,6 +384,7 @@ var (
 
 	warpWatchMu   sync.Mutex
 	warpCheckBusy bool
+	errFirstTimeSetupBlocked = errors.New("First-time setup is blocked on this network. Use mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
 	warpFailCount int
 	warpAlertedEP string
 )
@@ -712,8 +713,13 @@ func syncIdleCopy() {
 		} else {
 			statusBadgeText = "Setup needed"
 			statusLevel = "idle"
-			panelTitleText = "Online setup required"
-			panelDescText = "Press Setup online below to prepare your route, then press Start website access."
+			if _, _, hasProfile := loadCachedWarpIdentity(); !hasProfile {
+				panelTitleText = "First-time online setup"
+				panelDescText = "First time? Connect to mobile hotspot once, click Setup online, then switch back to Wi-Fi."
+			} else {
+				panelTitleText = "Online setup required"
+				panelDescText = "Press Setup online below to prepare your route, then press Start website access."
+			}
 		}
 		return
 	}
@@ -807,6 +813,9 @@ func job(badgeText, titleText, descText, btnText string, work func(context.Conte
 				syncIdleCopy()
 			}
 			refresh()
+			if errors.Is(err, errFirstTimeSetupBlocked) {
+				alert("First-time online setup is blocked on this network.\n\nTo complete one-time setup:\n1. Connect your PC to a mobile hotspot (or open network).\n2. Click \"Setup online\" in PacketSlip.\n3. Switch back to your regular Wi-Fi and click \"Start website access\".")
+			}
 		})
 	}()
 }
@@ -1104,6 +1113,7 @@ func quit() {
 		}
 		trayDelete()
 		stopForce()
+		stopOnlineTunnel()
 
 		if currentThreadID() == uiThread && mainHwnd != 0 {
 			_, _, _ = procDestroyWindow.Call(mainHwnd)
@@ -1183,6 +1193,7 @@ func startLocalSession() {
 	}
 
 	job("Connecting...", "Starting local routing...", "Preparing your connection and verifying services.", "Connecting...", func(ctx context.Context) error {
+		stopOnlineTunnel()
 		_, _, err := autoConnect(ctx, false)
 		if err != nil {
 			return err
@@ -1206,7 +1217,7 @@ func runOnlineSetup() {
 	job("Setting up...", "Preparing online route...", "Registering profile and testing the fastest connection route.", "Setting up...", func(ctx context.Context) error {
 		id, _, err := loadOrRegisterWarpIdentity(ctx)
 		if err != nil {
-			return errors.New("Could not reach setup service. Check your internet connection.")
+			return errFirstTimeSetupBlocked
 		}
 		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 5)
 		if err != nil {
@@ -1235,9 +1246,38 @@ func runOnlineSetup() {
 	})
 }
 
-// Phase 2 hook: start embedded AmneziaVPN/AmneziaWG tunnel here once integrated.
 func startOnlineSession() {
-	job("Connecting...", "Starting online route...", "Verifying your online profile and checking services.", "Connecting...", func(ctx context.Context) error {
+	if !isAdmin() {
+		exe, err := os.Executable()
+		if err != nil {
+			alert(err.Error())
+			return
+		}
+		r, _, _ := procShellExecuteW.Call(
+			mainHwnd,
+			uintptr(unsafe.Pointer(u16("runas"))),
+			uintptr(unsafe.Pointer(u16(exe))),
+			uintptr(unsafe.Pointer(u16("--start-online"))),
+			0,
+			swShow,
+		)
+		if r <= 32 {
+			ui(func() {
+				statusBadgeText = "Permission needed"
+				statusLevel = "error"
+				panelTitleText = "Administrator access was not granted"
+				panelDescText = "Approve the prompt to start the online connection, or choose Run locally."
+				refresh()
+			})
+			return
+		}
+		quit()
+		return
+	}
+
+	job("Connecting...", "Starting online route...", "Preparing your encrypted route and verifying services.", "Connecting...", func(ctx context.Context) error {
+		stopForce()
+
 		cfg := loadConfig()
 		if cfg.LastWarpEndpoint == "" {
 			ui(func() {
@@ -1256,8 +1296,19 @@ func startOnlineSession() {
 			})
 			return errors.New("Online profile missing. Click Setup online again.")
 		}
+
+		confPath := awgConfigPath()
+		if _, err := os.Stat(confPath); err != nil {
+			if writtenPath, werr := writeAmneziaWGConfig(id, cfg.LastWarpEndpoint); werr != nil {
+				return werr
+			} else {
+				confPath = writtenPath
+			}
+		}
+
 		rtt, wok := checkWarpEndpoint(ctx, cfg.LastWarpEndpoint, id.PrivateKey)
 		if !wok {
+			stopOnlineTunnel()
 			clearedEP := cfg.LastWarpEndpoint
 			cfg.LastWarpEndpoint = ""
 			_ = saveConfig(cfg)
@@ -1269,7 +1320,16 @@ func startOnlineSession() {
 			return errors.New("Saved online route stopped responding. Click Setup online again.")
 		}
 
+		if err := startOnlineTunnelFromFile(ctx, confPath); err != nil {
+			stopOnlineTunnel()
+			return err
+		}
+
 		results := checkAccess(ctx)
+		lat := measureLocalLatencyMs(ctx)
+		if lat <= 0 {
+			lat = rtt.Milliseconds()
+		}
 		svc := computeServices(results, true)
 		ui(func() {
 			onlineReady = true
@@ -1277,7 +1337,7 @@ func startOnlineSession() {
 			pausedNotice = false
 			sessionConnected = true
 			sessionStartedAt = time.Now()
-			sessionLatencyMs = rtt.Milliseconds()
+			sessionLatencyMs = lat
 			serviceOK = svc
 			uiView = viewDashboard
 		})
@@ -1289,10 +1349,11 @@ func disconnectSession(switchModeTo int) {
 	if jobBusy() {
 		return
 	}
-	wasRunning := running()
+	wasRunning := running() || onlineTunnelActive()
 	if wasRunning {
 		job("Disconnecting...", "Stopping connection...", "Restoring direct network routing.", "Disconnecting...", func(ctx context.Context) error {
 			stopForce()
+			stopOnlineTunnel()
 			ui(func() {
 				sessionConnected = false
 				uiView = viewConnect
@@ -1329,6 +1390,8 @@ func promptOnlineSetupAgain(ep string) {
 	if already {
 		return
 	}
+
+	stopOnlineTunnel()
 
 	cfg := loadConfig()
 	if cfg.LastWarpEndpoint != "" {
@@ -1784,7 +1847,7 @@ func paintScene(hdc uintptr, cw, ch int32) {
 
 		// Footer divider & hint
 		drawHLine(hdc, margin, dp(482)+extra, cw-margin, colBorder)
-		drawTextRect(hdc, "Minimize keeps in tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496) + extra, Right: cw - margin - dp(104), Bottom: dp(522) + extra}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
+		drawTextRect(hdc, "Close hides to tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496) + extra, Right: cw - margin - dp(104), Bottom: dp(522) + extra}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
 
 		if detailsExpanded {
 			drawDetailsDrawer(hdc, margin, dp(544)+extra, contentW)
@@ -1827,7 +1890,7 @@ func paintScene(hdc uintptr, cw, ch int32) {
 	segTrackRc := rect{Left: margin, Top: dp(282), Right: cw - margin, Bottom: dp(334)}
 	drawRoundBox(hdc, segTrackRc, dp(12), colSurfLow, colBorder)
 
-	drawTextRect(hdc, "Minimize keeps in tray", rect{Left: margin + dp(160), Top: dp(421), Right: cw - margin - dp(104), Bottom: dp(445)}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine)
+	drawTextRect(hdc, "Close hides to tray", rect{Left: margin + dp(160), Top: dp(421), Right: cw - margin - dp(104), Bottom: dp(445)}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine)
 
 	if detailsExpanded {
 		drawDetailsDrawer(hdc, margin, dp(466), contentW)
@@ -2052,14 +2115,17 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 
-	case wmSize:
-		if wParam == sizeMinimized && trayAdded.Load() {
-			hide()
-			return 0
-		}
-
 	case wmClose:
-		quit()
+		if !quitting.Load() {
+			if !trayAdded.Load() {
+				trayAdd()
+			}
+			if trayAdded.Load() {
+				hide()
+				return 0
+			}
+		}
+		_, _, _ = procDestroyWindow.Call(hwnd)
 		return 0
 
 	case wmDestroy:
@@ -2103,13 +2169,17 @@ func main() {
 	}
 
 	startImmediately := false
+	startOnlineImmediately := false
 	for _, arg := range os.Args[1:] {
-		if arg == "--start" {
+		switch arg {
+		case "--start":
 			startImmediately = true
+		case "--start-online":
+			startOnlineImmediately = true
 		}
 	}
 
-	if !startImmediately {
+	if !startImmediately && !startOnlineImmediately {
 		existing, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(u16(winClassName))), 0)
 		if existing != 0 {
 			_, _, _ = procShowWindow.Call(existing, swRestore)
@@ -2243,6 +2313,12 @@ func main() {
 	if startImmediately {
 		connMode = modeLocal
 		startLocalSession()
+	} else if startOnlineImmediately {
+		connMode = modeOnline
+		refresh()
+		if onlineReady {
+			startOnlineSession()
+		}
 	}
 
 	var m msgStruct
@@ -2258,5 +2334,6 @@ func main() {
 	appCancel()
 	trayDelete()
 	stopForce()
+	stopOnlineTunnel()
 	os.Exit(0)
 }
