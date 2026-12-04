@@ -1104,6 +1104,7 @@ func quit() {
 		}
 		trayDelete()
 		stopForce()
+		stopOnlineTunnel()
 
 		if currentThreadID() == uiThread && mainHwnd != 0 {
 			_, _, _ = procDestroyWindow.Call(mainHwnd)
@@ -1183,6 +1184,7 @@ func startLocalSession() {
 	}
 
 	job("Connecting...", "Starting local routing...", "Preparing your connection and verifying services.", "Connecting...", func(ctx context.Context) error {
+		stopOnlineTunnel()
 		_, _, err := autoConnect(ctx, false)
 		if err != nil {
 			return err
@@ -1235,9 +1237,38 @@ func runOnlineSetup() {
 	})
 }
 
-// Phase 2 hook: start embedded AmneziaVPN/AmneziaWG tunnel here once integrated.
 func startOnlineSession() {
-	job("Connecting...", "Starting online route...", "Verifying your online profile and checking services.", "Connecting...", func(ctx context.Context) error {
+	if !isAdmin() {
+		exe, err := os.Executable()
+		if err != nil {
+			alert(err.Error())
+			return
+		}
+		r, _, _ := procShellExecuteW.Call(
+			mainHwnd,
+			uintptr(unsafe.Pointer(u16("runas"))),
+			uintptr(unsafe.Pointer(u16(exe))),
+			uintptr(unsafe.Pointer(u16("--start-online"))),
+			0,
+			swShow,
+		)
+		if r <= 32 {
+			ui(func() {
+				statusBadgeText = "Permission needed"
+				statusLevel = "error"
+				panelTitleText = "Administrator access was not granted"
+				panelDescText = "Approve the prompt to start the online connection, or choose Run locally."
+				refresh()
+			})
+			return
+		}
+		quit()
+		return
+	}
+
+	job("Connecting...", "Starting online route...", "Preparing your encrypted route and verifying services.", "Connecting...", func(ctx context.Context) error {
+		stopForce()
+
 		cfg := loadConfig()
 		if cfg.LastWarpEndpoint == "" {
 			ui(func() {
@@ -1256,8 +1287,19 @@ func startOnlineSession() {
 			})
 			return errors.New("Online profile missing. Click Setup online again.")
 		}
+
+		confPath := awgConfigPath()
+		if _, err := os.Stat(confPath); err != nil {
+			if writtenPath, werr := writeAmneziaWGConfig(id, cfg.LastWarpEndpoint); werr != nil {
+				return werr
+			} else {
+				confPath = writtenPath
+			}
+		}
+
 		rtt, wok := checkWarpEndpoint(ctx, cfg.LastWarpEndpoint, id.PrivateKey)
 		if !wok {
+			stopOnlineTunnel()
 			clearedEP := cfg.LastWarpEndpoint
 			cfg.LastWarpEndpoint = ""
 			_ = saveConfig(cfg)
@@ -1269,7 +1311,16 @@ func startOnlineSession() {
 			return errors.New("Saved online route stopped responding. Click Setup online again.")
 		}
 
+		if err := startOnlineTunnelFromFile(ctx, confPath); err != nil {
+			stopOnlineTunnel()
+			return err
+		}
+
 		results := checkAccess(ctx)
+		lat := measureLocalLatencyMs(ctx)
+		if lat <= 0 {
+			lat = rtt.Milliseconds()
+		}
 		svc := computeServices(results, true)
 		ui(func() {
 			onlineReady = true
@@ -1277,7 +1328,7 @@ func startOnlineSession() {
 			pausedNotice = false
 			sessionConnected = true
 			sessionStartedAt = time.Now()
-			sessionLatencyMs = rtt.Milliseconds()
+			sessionLatencyMs = lat
 			serviceOK = svc
 			uiView = viewDashboard
 		})
@@ -1289,10 +1340,11 @@ func disconnectSession(switchModeTo int) {
 	if jobBusy() {
 		return
 	}
-	wasRunning := running()
+	wasRunning := running() || onlineTunnelActive()
 	if wasRunning {
 		job("Disconnecting...", "Stopping connection...", "Restoring direct network routing.", "Disconnecting...", func(ctx context.Context) error {
 			stopForce()
+			stopOnlineTunnel()
 			ui(func() {
 				sessionConnected = false
 				uiView = viewConnect
@@ -1329,6 +1381,8 @@ func promptOnlineSetupAgain(ep string) {
 	if already {
 		return
 	}
+
+	stopOnlineTunnel()
 
 	cfg := loadConfig()
 	if cfg.LastWarpEndpoint != "" {
@@ -2101,13 +2155,17 @@ func main() {
 	}
 
 	startImmediately := false
+	startOnlineImmediately := false
 	for _, arg := range os.Args[1:] {
-		if arg == "--start" {
+		switch arg {
+		case "--start":
 			startImmediately = true
+		case "--start-online":
+			startOnlineImmediately = true
 		}
 	}
 
-	if !startImmediately {
+	if !startImmediately && !startOnlineImmediately {
 		existing, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(u16(winClassName))), 0)
 		if existing != 0 {
 			_, _, _ = procShowWindow.Call(existing, swRestore)
@@ -2241,6 +2299,12 @@ func main() {
 	if startImmediately {
 		connMode = modeLocal
 		startLocalSession()
+	} else if startOnlineImmediately {
+		connMode = modeOnline
+		refresh()
+		if onlineReady {
+			startOnlineSession()
+		}
 	}
 
 	var m msgStruct
@@ -2256,5 +2320,6 @@ func main() {
 	appCancel()
 	trayDelete()
 	stopForce()
+	stopOnlineTunnel()
 	os.Exit(0)
 }

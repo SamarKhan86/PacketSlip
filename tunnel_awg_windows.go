@@ -206,7 +206,7 @@ func parseAmneziaWGConfig(confText string) (awgTunnelConfig, error) {
 func decodeWGKeyHex(b64 string) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
 	if err != nil || len(raw) != 32 {
-		return "", errors.New("invalid WireGuard key")
+		return "", errors.New("invalid profile key")
 	}
 	return hex.EncodeToString(raw), nil
 }
