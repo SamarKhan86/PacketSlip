@@ -111,7 +111,7 @@ func tryStrategy(ctx context.Context, st strategy, dataDir string, beforeOK int,
 		return false, nil, 0, err
 	}
 
-	setStatus("Testing " + st.Name + "...")
+	setStatus("Optimizing local route...")
 	logLine("Testing " + st.Name + "...")
 	if err := begin(ctx, exePath, st.Args, runDir); err != nil {
 		_ = os.RemoveAll(runDir)
@@ -134,7 +134,7 @@ func tryStrategy(ctx context.Context, st strategy, dataDir string, beforeOK int,
 	if procs, perr := names(ctx); perr == nil {
 		if bad, _ := incompatible(ctx, procs); bad != "" {
 			stopForce()
-			return false, nil, 0, fmt.Errorf("Direct - compatibility guard stopped engine (%s)", bad)
+			return false, nil, 0, fmt.Errorf("Compatibility guard paused setup (%s)", bad)
 		}
 	}
 
@@ -202,7 +202,7 @@ func launchFinalStrategy(ctx context.Context, st strategy, dataDir string) error
 	}
 	if !running() {
 		stopOnlyEngine()
-		return fmt.Errorf("selected engine (%s) exited immediately", st.Name)
+		return fmt.Errorf("local routing process exited unexpectedly")
 	}
 	return nil
 }
@@ -226,11 +226,11 @@ func autoConnect(ctx context.Context, forceRescan bool) (string, string, error) 
 	}
 
 	if procs, err := names(ctx); err == nil {
-		if bad, why := incompatible(ctx, procs); bad != "" {
-			return "", "", fmt.Errorf("%s is active; use direct mode (%s)", bad, why)
+		if bad, _ := incompatible(ctx, procs); bad != "" {
+			return "", "", fmt.Errorf("%s is active; close it or use Setup online", bad)
 		}
 		if (procs["goodbyedpi.exe"] || procs["winws.exe"]) && !running() {
-			return "", "", fmt.Errorf("Another DPI engine process is running. Close it separately.")
+			return "", "", fmt.Errorf("Another network routing process is already running.")
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -310,11 +310,11 @@ func autoConnect(ctx context.Context, forceRescan bool) (string, string, error) 
 
 	if bestStrategy == nil {
 		stopForce()
-		return "", "", fmt.Errorf("No strategy improved HTTPS access without breaking Google control.")
+		return "", "", fmt.Errorf("Could not find a working local route on this network.")
 	}
 
 	if !bestRunning {
-		setStatus("Activating " + bestStrategy.Name + "...")
+		setStatus("Activating local route...")
 		logLine("Activating best strategy: " + bestStrategy.Name)
 		if err := launchFinalStrategy(ctx, *bestStrategy, dataDir); err != nil {
 			stopForce()
