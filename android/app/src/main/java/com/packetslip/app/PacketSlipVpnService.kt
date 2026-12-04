@@ -40,11 +40,19 @@ class PacketSlipVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_SWITCH_ROUTE -> {
+                if (!TunnelStore.isLicensed(this)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 TunnelStore.clearEndpoint(this)
                 startConnectionFlow(forceRescan = true)
                 return START_STICKY
             }
             ACTION_CONNECT, null -> {
+                if (!TunnelStore.isLicensed(this)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startConnectionFlow(forceRescan = false)
                 return START_STICKY
             }

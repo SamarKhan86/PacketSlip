@@ -2,7 +2,9 @@ package com.packetslip.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -40,6 +42,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,7 +53,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,12 +63,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 private val BgCanvas = Color(0xFF0B101B)
 private val CardSurface = Color(0xFF121A2B)
@@ -123,11 +134,32 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = PacketSlipColors) {
-                PacketSlipScreen(
-                    onConnectClick = { requestConnect() },
-                    onDisconnectClick = { PacketSlipVpnService.stop(this) },
-                    onSwitchRouteClick = { PacketSlipVpnService.switchRoute(this) },
-                )
+                var isLicensed by remember { mutableStateOf(TunnelStore.isLicensed(this@MainActivity)) }
+                if (!isLicensed) {
+                    ActivationScreen(
+                        onActivated = { token ->
+                            TunnelStore.saveLicenseToken(this@MainActivity, token)
+                            isLicensed = true
+                        },
+                        onGetKeyClick = {
+                            runCatching {
+                                startActivity(
+                                    Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse("https://packetslip.pages.dev/#pricing"),
+                                    ),
+                                )
+                            }
+                        },
+                        deviceFingerprint = { TunnelStore.deviceFingerprint(this@MainActivity) },
+                    )
+                } else {
+                    PacketSlipScreen(
+                        onConnectClick = { requestConnect() },
+                        onDisconnectClick = { PacketSlipVpnService.stop(this) },
+                        onSwitchRouteClick = { PacketSlipVpnService.switchRoute(this) },
+                    )
+                }
             }
         }
     }
@@ -153,6 +185,199 @@ class MainActivity : ComponentActivity() {
             vpnPermissionLauncher.launch(prepIntent)
         } else {
             PacketSlipVpnService.start(this)
+        }
+    }
+}
+
+@Composable
+private fun ActivationScreen(
+    onActivated: (String) -> Unit,
+    onGetKeyClick: () -> Unit,
+    deviceFingerprint: () -> String,
+) {
+    var keyInput by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var activating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = BgCanvas,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.packetslip_logo),
+                    contentDescription = "PacketSlip",
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                )
+                Column {
+                    Text(
+                        text = "PacketSlip",
+                        color = TextPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
+                    )
+                    Text(
+                        text = "Activation Required",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = CardSurface,
+                border = BorderStroke(1.dp, CardBorder),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = "Activate PacketSlip",
+                        color = TextPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Enter your license key to unlock this Android device. Each key covers 1 Windows PC and 1 Android phone.",
+                        color = TextSecondary,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                    )
+
+                    OutlinedTextField(
+                        value = keyInput,
+                        onValueChange = {
+                            keyInput = it.uppercase()
+                            if (errorText != null) errorText = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        enabled = !activating,
+                        label = { Text("License key") },
+                        placeholder = {
+                            Text(
+                                text = "PSLP-XXXX-XXXX-XXXX-XXXX",
+                                fontFamily = FontFamily.Monospace,
+                                color = TextMuted,
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = FontFamily.Monospace,
+                            color = TextPrimary,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PrimaryBlueGlow,
+                            unfocusedBorderColor = CardBorder,
+                            focusedContainerColor = BgCanvas,
+                            unfocusedContainerColor = BgCanvas,
+                            focusedLabelColor = PrimaryBlueGlow,
+                            unfocusedLabelColor = TextSecondary,
+                            cursorColor = PrimaryBlueGlow,
+                        ),
+                    )
+
+                    if (errorText != null) {
+                        Text(
+                            text = errorText!!,
+                            color = RedDanger,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                    } else {
+                        Text(
+                            text = "Verified once online; subsequent launches work offline.",
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            if (activating) return@Button
+                            val raw = keyInput.trim()
+                            if (raw.isEmpty()) {
+                                errorText = "Enter your license key to continue."
+                                return@Button
+                            }
+                            activating = true
+                            errorText = null
+                            scope.launch {
+                                val resultJson = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        NativeTunnel.activateLicense(raw, deviceFingerprint())
+                                    }.getOrElse {
+                                        """{"ok":false,"error":"Activation failed unexpectedly."}"""
+                                    }
+                                }
+                                val parsed = runCatching { JSONObject(resultJson) }.getOrNull()
+                                activating = false
+                                if (parsed != null && parsed.optBoolean("ok", false)) {
+                                    val token = parsed.optString("token", "")
+                                    if (token.isNotEmpty()) {
+                                        onActivated(token)
+                                    } else {
+                                        errorText = "Invalid activation response."
+                                    }
+                                } else {
+                                    errorText = parsed?.optString("error")
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: "Activation failed. Check your key and connection."
+                                }
+                            }
+                        },
+                        enabled = !activating,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PrimaryBlue,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        if (activating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Activating...", fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Text("Activate PacketSlip", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        }
+                    }
+
+                    TextButton(
+                        onClick = onGetKeyClick,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    ) {
+                        Text("Need a license key? Get PacketSlip", color = PrimaryBlueGlow)
+                    }
+                }
+            }
         }
     }
 }

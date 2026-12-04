@@ -222,4 +222,37 @@ func Java_com_packetslip_app_NativeTunnel_checkEndpoint(env *C.JNIEnv, cls C.jcl
 	return C.jlong(rtt.Milliseconds())
 }
 
+//export Java_com_packetslip_app_NativeTunnel_verifyLicenseToken
+func Java_com_packetslip_app_NativeTunnel_verifyLicenseToken(env *C.JNIEnv, cls C.jclass, tokenJ C.jstring, deviceJ C.jstring) C.jboolean {
+	token := goStringFromJ(env, tokenJ)
+	device := goStringFromJ(env, deviceJ)
+	if _, err := verifyAndroidLicenseToken(token, device); err != nil {
+		return 0
+	}
+	return 1
+}
+
+//export Java_com_packetslip_app_NativeTunnel_activateLicense
+func Java_com_packetslip_app_NativeTunnel_activateLicense(env *C.JNIEnv, cls C.jclass, rawKeyJ C.jstring, deviceJ C.jstring) C.jstring {
+	rawKey := goStringFromJ(env, rawKeyJ)
+	device := goStringFromJ(env, deviceJ)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	token, payload, err := activateAndroidLicense(ctx, rawKey, device)
+	if err != nil {
+		out, _ := json.Marshal(map[string]any{
+			"ok":    false,
+			"error": err.Error(),
+		})
+		return jStringFromGo(env, string(out))
+	}
+	out, _ := json.Marshal(map[string]any{
+		"ok":    true,
+		"token": token,
+		"key":   payload.Key,
+	})
+	return jStringFromGo(env, string(out))
+}
+
 func main() {}

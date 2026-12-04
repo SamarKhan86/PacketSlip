@@ -12,4 +12,6 @@ object NativeTunnel {
     external fun registerIdentity(): String
     external fun scanBestEndpoint(privKey: String): String
     external fun checkEndpoint(endpoint: String, privKey: String): Long
+    external fun verifyLicenseToken(token: String, device: String): Boolean
+    external fun activateLicense(rawKey: String, device: String): String
 }

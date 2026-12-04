@@ -1,8 +1,11 @@
 package com.packetslip.app
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.provider.Settings
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 
 data class OnlineIdentity(
     val privateKey: String,
@@ -14,6 +17,33 @@ data class OnlineIdentity(
 object TunnelStore {
     private const val IDENTITY_FILE = "online_identity.json"
     private const val ENDPOINT_FILE = "cached_endpoint.txt"
+    private const val LICENSE_FILE = "license.dat"
+
+    @SuppressLint("HardwareIds")
+    fun deviceFingerprint(context: Context): String {
+        val rawId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+            ?.trim()
+            ?.lowercase()
+            .orEmpty()
+            .ifEmpty { "fallback-android" }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("packetslip-android-v1:$rawId".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun isLicensed(context: Context): Boolean {
+        val file = File(context.filesDir, LICENSE_FILE)
+        if (!file.exists()) return false
+        val token = runCatching { file.readText().trim() }.getOrNull().orEmpty()
+        if (token.isEmpty()) return false
+        return runCatching {
+            NativeTunnel.verifyLicenseToken(token, deviceFingerprint(context))
+        }.getOrDefault(false)
+    }
+
+    fun saveLicenseToken(context: Context, token: String) {
+        writeAtomic(File(context.filesDir, LICENSE_FILE), token.trim())
+    }
 
     fun hasIdentity(context: Context): Boolean = loadIdentity(context) != null
 
