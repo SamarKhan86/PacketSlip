@@ -384,6 +384,7 @@ var (
 
 	warpWatchMu   sync.Mutex
 	warpCheckBusy bool
+	errFirstTimeSetupBlocked = errors.New("First-time setup is blocked on this network. Use mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
 	warpFailCount int
 	warpAlertedEP string
 )
@@ -812,6 +813,9 @@ func job(badgeText, titleText, descText, btnText string, work func(context.Conte
 				syncIdleCopy()
 			}
 			refresh()
+			if errors.Is(err, errFirstTimeSetupBlocked) {
+				alert("First-time online setup is blocked on this network.\n\nTo complete one-time setup:\n1. Connect your PC to a mobile hotspot (or open network).\n2. Click \"Setup online\" in PacketSlip.\n3. Switch back to your regular Wi-Fi and click \"Start website access\".")
+			}
 		})
 	}()
 }
@@ -1213,7 +1217,7 @@ func runOnlineSetup() {
 	job("Setting up...", "Preparing online route...", "Registering profile and testing the fastest connection route.", "Setting up...", func(ctx context.Context) error {
 		id, _, err := loadOrRegisterWarpIdentity(ctx)
 		if err != nil {
-			return errors.New("First-time setup is blocked on this network. Use mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
+			return errFirstTimeSetupBlocked
 		}
 		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 5)
 		if err != nil {
