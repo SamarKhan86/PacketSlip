@@ -41,6 +41,7 @@ const (
 	wmEraseBkgnd     = 0x0014
 	wmDrawItem       = 0x002B
 	wmSetFont        = 0x0030
+	wmSetIcon        = 0x0080
 	wmCommand        = 0x0111
 	wmTimer          = 0x0113
 	wmLButtonUp      = 0x0202
@@ -108,6 +109,13 @@ const (
 
 	idcArrow    = 32512
 	idiApp      = 32512
+	smCxIcon    = 11
+	smCyIcon    = 12
+	smCxSmIcon  = 49
+	smCySmIcon  = 50
+	iconSmall   = 0
+	iconBig     = 1
+	diNormal    = 0x0003
 	mbOK        = 0x00000000
 	mbYesNo     = 0x00000004
 	mbIconInfo  = 0x00000040
@@ -180,6 +188,10 @@ var (
 	procSetWindowPos              = modUser32.NewProc("SetWindowPos")
 	procAdjustWindowRectEx        = modUser32.NewProc("AdjustWindowRectEx")
 	procLoadIconW                 = modUser32.NewProc("LoadIconW")
+	procCreateIconFromResourceEx  = modUser32.NewProc("CreateIconFromResourceEx")
+	procDestroyIcon               = modUser32.NewProc("DestroyIcon")
+	procDrawIconEx                = modUser32.NewProc("DrawIconEx")
+	procGetSystemMetrics          = modUser32.NewProc("GetSystemMetrics")
 	procLoadCursorW               = modUser32.NewProc("LoadCursorW")
 	procMessageBoxW               = modUser32.NewProc("MessageBoxW")
 	procCreatePopupMenu           = modUser32.NewProc("CreatePopupMenu")
@@ -319,8 +331,11 @@ var (
 	hFontMono       uintptr
 	hFontMonoLg     uintptr
 
-	brushSurf uintptr
-	dpi       int32 = 96
+	brushSurf     uintptr
+	appIconBig    uintptr
+	appIconSmall  uintptr
+	appIconHeader uintptr
+	dpi           int32 = 96
 
 	btnModeLocal  uintptr
 	btnModeOnline uintptr
@@ -531,11 +546,30 @@ func hide() {
 	_, _, _ = procShowWindow.Call(mainHwnd, swHide)
 }
 
+func createAppIcon(size int32) uintptr {
+	if len(embeddedLogoPNG) == 0 || size <= 0 {
+		return 0
+	}
+	h, _, _ := procCreateIconFromResourceEx.Call(
+		uintptr(unsafe.Pointer(&embeddedLogoPNG[0])),
+		uintptr(len(embeddedLogoPNG)),
+		1,
+		0x00030000,
+		uintptr(size),
+		uintptr(size),
+		0,
+	)
+	return h
+}
+
 func trayAdd() {
 	if mainHwnd == 0 || quitting.Load() {
 		return
 	}
-	hIcon, _, _ := procLoadIconW.Call(0, idiApp)
+	hIcon := appIconSmall
+	if hIcon == 0 {
+		hIcon, _, _ = procLoadIconW.Call(0, idiApp)
+	}
 	var nid notifyIconDataW
 	nid.CbSize = uint32(unsafe.Sizeof(nid))
 	nid.Hwnd = mainHwnd
@@ -1636,9 +1670,13 @@ func paintScene(hdc uintptr, cw, ch int32) {
 	fillSolidRect(hdc, rect{Left: 0, Top: 0, Right: cw, Bottom: headerH}, colSurfLow)
 	drawHLine(hdc, 0, headerH-1, cw, colBorder)
 
-	logoRc := rect{Left: margin, Top: dp(14), Right: margin + dp(28), Bottom: dp(42)}
-	drawRoundBox(hdc, logoRc, dp(7), colBlue, colBlue)
-	drawShieldGlyph(hdc, margin+dp(14), dp(28), dp(14), colOnBlue)
+	if appIconHeader != 0 {
+		_, _, _ = procDrawIconEx.Call(hdc, uintptr(margin), uintptr(dp(14)), appIconHeader, uintptr(dp(28)), uintptr(dp(28)), 0, 0, diNormal)
+	} else {
+		logoRc := rect{Left: margin, Top: dp(14), Right: margin + dp(28), Bottom: dp(42)}
+		drawRoundBox(hdc, logoRc, dp(7), colBlue, colBlue)
+		drawShieldGlyph(hdc, margin+dp(14), dp(28), dp(14), colOnBlue)
+	}
 	drawTextRect(hdc, "PacketSlip", rect{Left: margin + dp(38), Top: dp(14), Right: margin + dp(180), Bottom: dp(42)}, hFontTitle, colText, dtLeft|dtVCenter|dtSingleLine)
 	drawStatusBadge(hdc, cw-margin, dp(28))
 
@@ -2090,7 +2128,26 @@ func main() {
 	}
 
 	hInst, _, _ = procGetModuleHandleW.Call(0)
-	hIcon, _, _ := procLoadIconW.Call(0, idiApp)
+	bigSz, _, _ := procGetSystemMetrics.Call(smCxIcon)
+	if bigSz == 0 {
+		bigSz = uintptr(dp(32))
+	}
+	smSz, _, _ := procGetSystemMetrics.Call(smCxSmIcon)
+	if smSz == 0 {
+		smSz = uintptr(dp(16))
+	}
+	appIconBig = createAppIcon(int32(bigSz))
+	appIconSmall = createAppIcon(int32(smSz))
+	appIconHeader = createAppIcon(dp(28))
+
+	fallbackIcon, _, _ := procLoadIconW.Call(0, idiApp)
+	if appIconBig == 0 {
+		appIconBig = fallbackIcon
+	}
+	if appIconSmall == 0 {
+		appIconSmall = fallbackIcon
+	}
+
 	hCursor, _, _ := procLoadCursorW.Call(0, idcArrow)
 	wmMsg, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(u16("TaskbarCreated"))))
 	wmTaskbarCrt = uint32(wmMsg)
@@ -2101,11 +2158,11 @@ func main() {
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	wc.LpfnWndProc = syscall.NewCallback(wnd)
 	wc.HInstance = hInst
-	wc.HIcon = hIcon
+	wc.HIcon = appIconBig
 	wc.HCursor = hCursor
 	wc.HbrBackground = brushSurf
 	wc.LpszClassName = u16(winClassName)
-	wc.HIconSm = hIcon
+	wc.HIconSm = appIconSmall
 
 	if atom, _, _ := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
 		alert("Could not register window")
@@ -2129,6 +2186,9 @@ func main() {
 		alert("Could not create window")
 		return
 	}
+
+	_, _, _ = procSendMessageW.Call(mainHwnd, wmSetIcon, iconBig, appIconBig)
+	_, _, _ = procSendMessageW.Call(mainHwnd, wmSetIcon, iconSmall, appIconSmall)
 
 	dark := uint32(1)
 	corner := uint32(dwmwcpRound)

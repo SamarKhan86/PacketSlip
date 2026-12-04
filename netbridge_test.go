@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
@@ -252,4 +253,16 @@ func TestComputeServicesLocalVsOnline(t *testing.T) {
 	if !onlineSvc[0] || !onlineSvc[1] || !onlineSvc[2] || !onlineSvc[3] {
 		t.Fatalf("expected all 4 services active in online mode, got %v", onlineSvc)
 	}
+}
+
+func TestEmbeddedLogoIcon(t *testing.T) {
+	pngSig := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+	if !bytes.HasPrefix(embeddedLogoPNG, pngSig) {
+		t.Fatalf("embeddedLogoPNG missing valid PNG signature (len=%d)", len(embeddedLogoPNG))
+	}
+	h := createAppIcon(32)
+	if h == 0 {
+		t.Fatal("createAppIcon(32) returned 0")
+	}
+	_, _, _ = procDestroyIcon.Call(h)
 }
