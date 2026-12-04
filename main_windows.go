@@ -2107,9 +2107,14 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case wmClose:
-		if !quitting.Load() && trayAdded.Load() {
-			hide()
-			return 0
+		if !quitting.Load() {
+			if !trayAdded.Load() {
+				trayAdd()
+			}
+			if trayAdded.Load() {
+				hide()
+				return 0
+			}
 		}
 		_, _, _ = procDestroyWindow.Call(hwnd)
 		return 0

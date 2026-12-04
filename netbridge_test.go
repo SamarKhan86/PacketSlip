@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -265,4 +266,58 @@ func TestEmbeddedLogoIcon(t *testing.T) {
 		t.Fatal("createAppIcon(32) returned 0")
 	}
 	_, _, _ = procDestroyIcon.Call(h)
+}
+
+func TestParseAndBuildAmneziaWGUAPI(t *testing.T) {
+	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privB64 := base64.StdEncoding.EncodeToString(priv.Bytes())
+	privHexWant := hex.EncodeToString(priv.Bytes())
+	pubRaw, err := base64.StdEncoding.DecodeString(warpServerPubKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubHexWant := hex.EncodeToString(pubRaw)
+
+	confText := formatAmneziaWGConfig(privB64, "172.16.0.2/32", "188.114.97.135:8886")
+	parsed, err := parseAmneziaWGConfig(confText)
+	if err != nil {
+		t.Fatalf("parseAmneziaWGConfig failed: %v", err)
+	}
+	uapi, err := buildAmneziaWGUAPI(parsed)
+	if err != nil {
+		t.Fatalf("buildAmneziaWGUAPI failed: %v", err)
+	}
+
+	for _, want := range []string{
+		"private_key=" + privHexWant,
+		"jc=5",
+		"jmin=50",
+		"jmax=100",
+		"s1=0",
+		"s2=0",
+		"h1=1",
+		"h2=2",
+		"h3=3",
+		"h4=4",
+		"public_key=" + pubHexWant,
+		"endpoint=188.114.97.135:8886",
+		"allowed_ip=0.0.0.0/0",
+		"persistent_keepalive_interval=25",
+	} {
+		if !strings.Contains(uapi, want) {
+			t.Fatalf("UAPI output missing %q:\n%s", want, uapi)
+		}
+	}
+}
+
+func TestEmbeddedWintunDLL(t *testing.T) {
+	if len(embeddedWintunDLL) <= 100000 {
+		t.Fatalf("embeddedWintunDLL unexpectedly small: %d bytes", len(embeddedWintunDLL))
+	}
+	if embeddedWintunDLL[0] != 'M' || embeddedWintunDLL[1] != 'Z' {
+		t.Fatalf("embeddedWintunDLL missing PE MZ header: %v", embeddedWintunDLL[:2])
+	}
 }
