@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
                 PacketSlipScreen(
                     onConnectClick = { requestConnect() },
                     onDisconnectClick = { PacketSlipVpnService.stop(this) },
+                    onSwitchRouteClick = { PacketSlipVpnService.switchRoute(this) },
                 )
             }
         }
@@ -160,6 +161,7 @@ class MainActivity : ComponentActivity() {
 private fun PacketSlipScreen(
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
+    onSwitchRouteClick: () -> Unit,
 ) {
     val uiState by TunnelState.state.collectAsState()
     val isBusy = uiState.phase == ConnectionPhase.SETTING_UP ||
@@ -381,6 +383,18 @@ private fun PacketSlipScreen(
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
+                    }
+
+                    if (isConnected) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        TextButton(onClick = onSwitchRouteClick) {
+                            Text(
+                                text = "Switch to faster route",
+                                color = PrimaryBlueGlow,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
             }

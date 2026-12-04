@@ -176,6 +176,7 @@ func Java_com_packetslip_app_NativeTunnel_registerIdentity(env *C.JNIEnv, cls C.
 		"private_key": id.PrivateKey,
 		"public_key":  id.PublicKey,
 		"address_v4":  id.AddressV4,
+		"address_v6":  id.AddressV6,
 	})
 	return jStringFromGo(env, string(out))
 }
@@ -186,7 +187,7 @@ func Java_com_packetslip_app_NativeTunnel_scanBestEndpoint(env *C.JNIEnv, cls C.
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 	defer cancel()
 
-	results, err := scanWarpEndpoints(ctx, privKey, 5)
+	results, err := scanWarpEndpoints(ctx, privKey, 25)
 	if err != nil || len(results) == 0 {
 		msg := "no responsive routes found"
 		if err != nil {

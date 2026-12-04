@@ -47,6 +47,7 @@ type warpIdentity struct {
 	PrivateKey string `json:"private_key"`
 	PublicKey  string `json:"public_key"`
 	AddressV4  string `json:"address_v4"`
+	AddressV6  string `json:"address_v6,omitempty"`
 }
 
 type warpEndpointResult struct {
@@ -111,19 +112,29 @@ func registerWarpIdentity(ctx context.Context) (warpIdentity, bool, error) {
 	}
 
 	addrV4 := "172.16.0.2/32"
+	addrV6 := ""
 	var regResp struct {
 		Config struct {
 			Interface struct {
 				Addresses struct {
 					V4 string `json:"v4"`
+					V6 string `json:"v6"`
 				} `json:"addresses"`
 			} `json:"interface"`
 		} `json:"config"`
 	}
-	if err := json.Unmarshal(respBytes, &regResp); err == nil && regResp.Config.Interface.Addresses.V4 != "" {
-		addrV4 = strings.TrimSpace(regResp.Config.Interface.Addresses.V4)
-		if !strings.Contains(addrV4, "/") {
-			addrV4 += "/32"
+	if err := json.Unmarshal(respBytes, &regResp); err == nil {
+		if regResp.Config.Interface.Addresses.V4 != "" {
+			addrV4 = strings.TrimSpace(regResp.Config.Interface.Addresses.V4)
+			if !strings.Contains(addrV4, "/") {
+				addrV4 += "/32"
+			}
+		}
+		if regResp.Config.Interface.Addresses.V6 != "" {
+			addrV6 = strings.TrimSpace(regResp.Config.Interface.Addresses.V6)
+			if !strings.Contains(addrV6, "/") {
+				addrV6 += "/128"
+			}
 		}
 	}
 
@@ -131,6 +142,7 @@ func registerWarpIdentity(ctx context.Context) (warpIdentity, bool, error) {
 		PrivateKey: privB64,
 		PublicKey:  pubB64,
 		AddressV4:  addrV4,
+		AddressV6:  addrV6,
 	}, false, nil
 }
 
@@ -356,9 +368,9 @@ func generateWarpCandidates(count int) []string {
 
 func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) ([]warpEndpointResult, error) {
 	if maxResults <= 0 {
-		maxResults = 5
+		maxResults = 25
 	}
-	candidates := generateWarpCandidates(180)
+	candidates := generateWarpCandidates(200)
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -371,7 +383,7 @@ func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) (
 	var mu sync.Mutex
 	results := make([]warpEndpointResult, 0, maxResults)
 
-	workers := 24
+	workers := 32
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -406,6 +418,23 @@ func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) (
 	}
 
 	sort.Slice(results, func(i, j int) bool {
+		return results[i].RTT < results[j].RTT
+	})
+
+	// Re-probe the top 3 candidates once to eliminate initial UDP NAT warmup jitter.
+	topN := 3
+	if len(results) < topN {
+		topN = len(results)
+	}
+	for i := 0; i < topN; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		if rtt2, ok := probeWarpEndpoint(ctx, results[i].Endpoint, privKeyB64); ok && rtt2 < results[i].RTT {
+			results[i].RTT = rtt2
+		}
+	}
+	sort.Slice(results[:topN], func(i, j int) bool {
 		return results[i].RTT < results[j].RTT
 	})
 	return results, nil
@@ -449,6 +478,7 @@ func buildStrictUAPI(privKeyB64, endpoint string) (string, error) {
 	fmt.Fprintf(&b, "public_key=%s\n", pubHex)
 	fmt.Fprintf(&b, "endpoint=%s\n", ap.String())
 	b.WriteString("allowed_ip=0.0.0.0/0\n")
+	b.WriteString("allowed_ip=::/0\n")
 	b.WriteString("persistent_keepalive_interval=25\n")
 	return b.String(), nil
 }

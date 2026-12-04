@@ -8,6 +8,7 @@ data class OnlineIdentity(
     val privateKey: String,
     val publicKey: String,
     val addressV4: String,
+    val addressV6: String = "",
 )
 
 object TunnelStore {
@@ -24,7 +25,8 @@ object TunnelStore {
             val priv = obj.optString("private_key").trim()
             val pub = obj.optString("public_key").trim()
             val addr = obj.optString("address_v4").trim().ifEmpty { "172.16.0.2/32" }
-            if (priv.isEmpty()) null else OnlineIdentity(priv, pub, addr)
+            val addr6 = obj.optString("address_v6").trim()
+            if (priv.isEmpty()) null else OnlineIdentity(priv, pub, addr, addr6)
         }.getOrNull()
     }
 
@@ -33,6 +35,9 @@ object TunnelStore {
             put("private_key", identity.privateKey)
             put("public_key", identity.publicKey)
             put("address_v4", identity.addressV4)
+            if (identity.addressV6.isNotBlank()) {
+                put("address_v6", identity.addressV6)
+            }
         }
         writeAtomic(File(context.filesDir, IDENTITY_FILE), obj.toString())
     }

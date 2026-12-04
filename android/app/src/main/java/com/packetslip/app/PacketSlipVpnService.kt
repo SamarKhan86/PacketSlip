@@ -39,15 +39,20 @@ class PacketSlipVpnService : VpnService() {
                 )
                 return START_NOT_STICKY
             }
+            ACTION_SWITCH_ROUTE -> {
+                TunnelStore.clearEndpoint(this)
+                startConnectionFlow(forceRescan = true)
+                return START_STICKY
+            }
             ACTION_CONNECT, null -> {
-                startConnectionFlow()
+                startConnectionFlow(forceRescan = false)
                 return START_STICKY
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startConnectionFlow() {
+    private fun startConnectionFlow(forceRescan: Boolean = false) {
         connectJob?.cancel()
         statsJob?.cancel()
         ensureNotificationChannel()
@@ -90,13 +95,14 @@ class PacketSlipVpnService : VpnService() {
                         privateKey = regJson.getString("private_key"),
                         publicKey = regJson.optString("public_key"),
                         addressV4 = regJson.optString("address_v4", "172.16.0.2/32"),
+                        addressV6 = regJson.optString("address_v6", ""),
                     )
                     TunnelStore.saveIdentity(this@PacketSlipVpnService, identity)
                     TunnelState.update { it.copy(isSetupComplete = true) }
                 }
 
                 // 2. Try cached route first, then scan if needed (with 1 automatic rescan fallback).
-                val cached = TunnelStore.loadEndpoint(this@PacketSlipVpnService)
+                val cached = if (forceRescan) null else TunnelStore.loadEndpoint(this@PacketSlipVpnService)
                 var chosenEndpoint: String? = null
                 var chosenRtt: Long? = null
 
@@ -209,13 +215,26 @@ class PacketSlipVpnService : VpnService() {
         updateNotification("PacketSlip", "Starting secure connection...")
 
         val ipv4 = identity.addressV4.substringBefore("/").trim().ifEmpty { "172.16.0.2" }
+        val ipv6 = identity.addressV6.substringBefore("/").trim()
         val builder = Builder()
             .setSession("PacketSlip")
             .addAddress(ipv4, 32)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("1.1.1.1")
-            .setMtu(1280)
+            .addDnsServer("1.0.0.1")
+            .setMtu(1360)
             .setBlocking(false)
+
+        if (ipv6.isNotEmpty() && ipv6.contains(":")) {
+            runCatching {
+                builder.addAddress(ipv6, 128)
+                builder.addRoute("::", 0)
+                builder.addDnsServer("2606:4700:4700::1111")
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
 
         runCatching { builder.addDisallowedApplication(packageName) }
 
@@ -370,12 +389,24 @@ class PacketSlipVpnService : VpnService() {
     companion object {
         const val ACTION_CONNECT = "com.packetslip.app.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "com.packetslip.app.ACTION_DISCONNECT"
+        const val ACTION_SWITCH_ROUTE = "com.packetslip.app.ACTION_SWITCH_ROUTE"
         private const val CHANNEL_ID = "packetslip_vpn"
         private const val NOTIFICATION_ID = 1001
 
         fun start(context: Context) {
             val intent = Intent(context, PacketSlipVpnService::class.java).apply {
                 action = ACTION_CONNECT
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun switchRoute(context: Context) {
+            val intent = Intent(context, PacketSlipVpnService::class.java).apply {
+                action = ACTION_SWITCH_ROUTE
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
