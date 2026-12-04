@@ -1927,7 +1927,9 @@ func paintScene(hdc uintptr, cw, ch int32) {
 
 		// Footer divider & hint
 		drawHLine(hdc, margin, dp(482)+extra, cw-margin, colBorder)
-		drawTextRect(hdc, "Close hides to tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496) + extra, Right: cw - margin - dp(104), Bottom: dp(522) + extra}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
+		if !(connMode == modeOnline && sessionConnected) {
+			drawTextRect(hdc, "Close hides to tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496) + extra, Right: cw - margin - dp(104), Bottom: dp(522) + extra}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
+		}
 
 		if detailsExpanded {
 			drawDetailsDrawer(hdc, margin, dp(544)+extra, contentW)
