@@ -1784,7 +1784,7 @@ func paintScene(hdc uintptr, cw, ch int32) {
 
 		// Footer divider & hint
 		drawHLine(hdc, margin, dp(482)+extra, cw-margin, colBorder)
-		drawTextRect(hdc, "Minimize keeps in tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496) + extra, Right: cw - margin - dp(104), Bottom: dp(522) + extra}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
+		drawTextRect(hdc, "Close hides to tray · Quit exits completely", rect{Left: margin + dp(160), Top: dp(496) + extra, Right: cw - margin - dp(104), Bottom: dp(522) + extra}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine|dtEndEllipsis)
 
 		if detailsExpanded {
 			drawDetailsDrawer(hdc, margin, dp(544)+extra, contentW)
@@ -1827,7 +1827,7 @@ func paintScene(hdc uintptr, cw, ch int32) {
 	segTrackRc := rect{Left: margin, Top: dp(282), Right: cw - margin, Bottom: dp(334)}
 	drawRoundBox(hdc, segTrackRc, dp(12), colSurfLow, colBorder)
 
-	drawTextRect(hdc, "Minimize keeps in tray", rect{Left: margin + dp(160), Top: dp(421), Right: cw - margin - dp(104), Bottom: dp(445)}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine)
+	drawTextRect(hdc, "Close hides to tray", rect{Left: margin + dp(160), Top: dp(421), Right: cw - margin - dp(104), Bottom: dp(445)}, hFontSmall, colOutline, dtRight|dtVCenter|dtSingleLine)
 
 	if detailsExpanded {
 		drawDetailsDrawer(hdc, margin, dp(466), contentW)
@@ -2052,14 +2052,12 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 
-	case wmSize:
-		if wParam == sizeMinimized && trayAdded.Load() {
+	case wmClose:
+		if !quitting.Load() && trayAdded.Load() {
 			hide()
 			return 0
 		}
-
-	case wmClose:
-		quit()
+		_, _, _ = procDestroyWindow.Call(hwnd)
 		return 0
 
 	case wmDestroy:
