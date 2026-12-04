@@ -1,7 +1,4 @@
-# Original reverse-engineered binary
-NetBridge-v0.6.exe
-NetBridge-v0.6-fixed.exe
-
 # Runtime / temporary files
 engine.log
 report.txt
+*.exe~

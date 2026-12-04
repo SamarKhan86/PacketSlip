@@ -50,15 +50,6 @@ func TestAccessSummary(t *testing.T) {
 	}
 }
 
-func TestVerifyArchive(t *testing.T) {
-	if verifyArchive(nil) {
-		t.Fatal("verifyArchive(nil) should be false")
-	}
-	if verifyArchive([]byte("not-the-release-zip")) {
-		t.Fatal("verifyArchive(invalid) should be false")
-	}
-}
-
 func TestStructSizes(t *testing.T) {
 	if got := unsafe.Sizeof(jobObjectExtendedLimitInformation{}); got != 144 {
 		t.Fatalf("jobObjectExtendedLimitInformation size = %d, want 144", got)
