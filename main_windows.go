@@ -712,8 +712,13 @@ func syncIdleCopy() {
 		} else {
 			statusBadgeText = "Setup needed"
 			statusLevel = "idle"
-			panelTitleText = "Online setup required"
-			panelDescText = "Press Setup online below to prepare your route, then press Start website access."
+			if _, _, hasProfile := loadCachedWarpIdentity(); !hasProfile {
+				panelTitleText = "First-time online setup"
+				panelDescText = "First time? Connect to mobile hotspot once, click Setup online, then switch back to Wi-Fi."
+			} else {
+				panelTitleText = "Online setup required"
+				panelDescText = "Press Setup online below to prepare your route, then press Start website access."
+			}
 		}
 		return
 	}
@@ -1208,7 +1213,7 @@ func runOnlineSetup() {
 	job("Setting up...", "Preparing online route...", "Registering profile and testing the fastest connection route.", "Setting up...", func(ctx context.Context) error {
 		id, _, err := loadOrRegisterWarpIdentity(ctx)
 		if err != nil {
-			return errors.New("Could not reach setup service. Check your internet connection.")
+			return errors.New("First-time setup is blocked on this network. Use mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
 		}
 		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 5)
 		if err != nil {
