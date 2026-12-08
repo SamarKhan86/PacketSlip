@@ -1457,8 +1457,11 @@ func probeEndpointBestRTT(ctx context.Context, ep, privKey string) (time.Duratio
 	}
 	var best time.Duration
 	okAny := false
-	for i := 0; i < 2; i++ {
-		if rtt, ok := checkWarpEndpoint(ctx, ep, privKey); ok {
+	for i := 0; i < 3; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		if rtt, ok := probeWarpEndpoint(ctx, ep, privKey); ok {
 			if !okAny || rtt < best {
 				best = rtt
 			}
@@ -1477,7 +1480,8 @@ func switchOnlineRoute() {
 			return
 		}
 	}
-	job("Switching...", "Finding the fastest route...", "Measuring current route and scanning all routes.", "Switching...", func(ctx context.Context) error {
+	prevLat := sessionLatencyMs
+	job("Switching...", "Finding the fastest route...", "Scanning all routes and comparing against current route.", "Switching...", func(ctx context.Context) error {
 		id, _, ok := loadCachedWarpIdentity()
 		if !ok {
 			return errors.New("Online profile missing. Connect to mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
@@ -1488,8 +1492,14 @@ func switchOnlineRoute() {
 
 		stopOnlineTunnel()
 
-		currentRTT, currentOK := probeEndpointBestRTT(ctx, currentEP, id.PrivateKey)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(400 * time.Millisecond):
+		}
+
 		endpoints, err := scanAllWarpEndpoints(ctx, id.PrivateKey)
+		currentRTT, currentOK := probeEndpointBestRTT(ctx, currentEP, id.PrivateKey)
 
 		var chosenEP string
 		var chosenRTT time.Duration
@@ -1497,7 +1507,7 @@ func switchOnlineRoute() {
 
 		if err == nil && len(endpoints) > 0 {
 			best := endpoints[0]
-			if currentOK && (best.Endpoint == currentEP || best.RTT >= currentRTT-5*time.Millisecond) {
+			if currentOK && (best.Endpoint == currentEP || best.RTT >= currentRTT) {
 				chosenEP = currentEP
 				chosenRTT = currentRTT
 				stayedOnCurrent = true
@@ -1535,16 +1545,33 @@ func switchOnlineRoute() {
 			return err
 		}
 
-		warpWatchMu.Lock()
-		warpFailCount = 0
-		warpAlertedEP = ""
-		warpWatchMu.Unlock()
-
 		results := checkAccess(ctx)
 		lat := measureLocalLatencyMs(ctx)
 		if lat <= 0 {
 			lat = chosenRTT.Milliseconds()
 		}
+
+		if !stayedOnCurrent && currentOK && currentEP != "" && prevLat > 0 && lat > prevLat+10 {
+			stopOnlineTunnel()
+			if rbPath, rerr := writeAmneziaWGConfig(id, currentEP); rerr == nil {
+				cfg.LastWarpEndpoint = currentEP
+				_ = saveConfig(cfg)
+				if serr := startOnlineTunnelFromFile(ctx, rbPath); serr == nil {
+					results = checkAccess(ctx)
+					lat = measureLocalLatencyMs(ctx)
+					if lat <= 0 {
+						lat = currentRTT.Milliseconds()
+					}
+					stayedOnCurrent = true
+				}
+			}
+		}
+
+		warpWatchMu.Lock()
+		warpFailCount = 0
+		warpAlertedEP = ""
+		warpWatchMu.Unlock()
+
 		svc := computeServices(results, true)
 		ui(func() {
 			onlineReady = true
