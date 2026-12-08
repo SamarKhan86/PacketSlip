@@ -1403,16 +1403,22 @@ func startOnlineSession() {
 		if !wok {
 			endpoints, err := scanAllWarpEndpoints(ctx, id.PrivateKey)
 			if err != nil || len(endpoints) == 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(1500 * time.Millisecond):
+				}
+				endpoints, err = scanAllWarpEndpoints(ctx, id.PrivateKey)
+			}
+			if err != nil || len(endpoints) == 0 {
 				stopOnlineTunnel()
-				clearedEP := ep
 				cfg.LastWarpEndpoint = ""
 				_ = saveConfig(cfg)
 				ui(func() {
-					onlineReady = false
-					onlineNeedsRefresh = true
-					promptOnlineSetupAgain(clearedEP)
+					onlineReady = true
+					onlineNeedsRefresh = false
 				})
-				return errors.New("No open online route found on this network right now. Click Setup online (use mobile hotspot once if blocked on Wi-Fi).")
+				return errors.New("No open online route found right now. Make sure Wi-Fi is connected and click Start website access to retry.")
 			}
 			best := endpoints[0]
 			ep = best.Endpoint
@@ -1523,10 +1529,8 @@ func switchOnlineRoute() {
 			ui(func() {
 				sessionConnected = false
 				uiView = viewConnect
-				onlineReady = false
-				onlineNeedsRefresh = true
 			})
-			return errors.New("No open online route found on this network right now.")
+			return errors.New("No open online route found right now. Click Start website access to retry.")
 		}
 
 		confPath, err := writeAmneziaWGConfig(id, chosenEP)
@@ -1626,41 +1630,6 @@ func disconnectSession(switchModeTo int) {
 		pausedNotice = true
 	}
 	refresh()
-}
-
-func promptOnlineSetupAgain(ep string) {
-	if quitting.Load() {
-		return
-	}
-	warpWatchMu.Lock()
-	already := warpAlertedEP == ep && ep != ""
-	warpAlertedEP = ep
-	warpWatchMu.Unlock()
-	if already {
-		return
-	}
-
-	stopOnlineTunnel()
-
-	cfg := loadConfig()
-	if cfg.LastWarpEndpoint != "" {
-		cfg.LastWarpEndpoint = ""
-		_ = saveConfig(cfg)
-	}
-	onlineReady = false
-	onlineNeedsRefresh = true
-	if sessionConnected && connMode == modeOnline {
-		sessionConnected = false
-		uiView = viewConnect
-	}
-	connMode = modeOnline
-	syncIdleCopy()
-	refresh()
-
-	show()
-	if confirm("Your online route expired or stopped responding and was cleared.\n\nTo refresh your route:\n1. Click Yes to run Setup online now.\n2. If setup is blocked on this Wi-Fi, connect to your mobile hotspot once, click Setup online, then switch back to Wi-Fi.\n3. Press Start website access to reconnect.") {
-		runOnlineSetup()
-	}
 }
 
 func action(id int) {
