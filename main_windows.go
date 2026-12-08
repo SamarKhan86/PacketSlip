@@ -778,7 +778,7 @@ func syncIdleCopy() {
 		statusBadgeText = "Setup needed"
 		statusLevel = "error"
 		panelTitleText = "Online route needs refresh"
-		panelDescText = "Your online route stopped responding. Click Setup online again, then press Start website access."
+		panelDescText = "Route expired. Click Setup online (if blocked on Wi-Fi, use mobile hotspot once, then switch back)."
 		return
 	}
 	if pausedNotice {
@@ -802,7 +802,7 @@ func syncIdleCopy() {
 				panelDescText = "First time? Connect to mobile hotspot once, click Setup online, then switch back to Wi-Fi."
 			} else {
 				panelTitleText = "Online setup required"
-				panelDescText = "Press Setup online below to prepare your route, then press Start website access."
+				panelDescText = "Click Setup online to find a route (if blocked on Wi-Fi, use mobile hotspot once, then switch back)."
 			}
 		}
 		return
@@ -1397,7 +1397,7 @@ func startOnlineSession() {
 				onlineReady = false
 				onlineNeedsRefresh = true
 			})
-			return errors.New("Online profile missing. Click Setup online again.")
+			return errors.New("Online profile missing. Connect to mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
 		}
 
 		confPath := awgConfigPath()
@@ -1420,7 +1420,7 @@ func startOnlineSession() {
 				onlineNeedsRefresh = true
 				promptOnlineSetupAgain(clearedEP)
 			})
-			return errors.New("Saved online route stopped responding. Click Setup online again.")
+			return errors.New("Saved online route expired. Click Setup online (use mobile hotspot once if blocked on Wi-Fi).")
 		}
 
 		if err := startOnlineTunnelFromFile(ctx, confPath); err != nil {
@@ -1455,7 +1455,7 @@ func switchOnlineRoute() {
 	job("Switching...", "Finding a faster route...", "Testing open routes and reconnecting.", "Switching...", func(ctx context.Context) error {
 		id, _, ok := loadCachedWarpIdentity()
 		if !ok {
-			return errors.New("Online profile missing. Click Setup online again.")
+			return errors.New("Online profile missing. Connect to mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
 		}
 
 		stopOnlineTunnel()
@@ -1576,7 +1576,7 @@ func promptOnlineSetupAgain(ep string) {
 	refresh()
 
 	show()
-	if confirm("Your online route stopped responding and was cleared.\n\nClick Yes to run Setup online again now, then press Start website access.") {
+	if confirm("Your online route expired or stopped responding and was cleared.\n\nTo refresh your route:\n1. Click Yes to run Setup online now.\n2. If setup is blocked on this Wi-Fi, connect to your mobile hotspot once, click Setup online, then switch back to Wi-Fi.\n3. Press Start website access to reconnect.") {
 		runOnlineSetup()
 	}
 }
