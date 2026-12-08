@@ -399,24 +399,31 @@ func checkWarpEndpoint(ctx context.Context, endpoint, privKeyB64 string) (time.D
 }
 
 func generateWarpCandidates(count int) []string {
-	prefixes := []string{
+	primaryPrefixes := []string{
 		"188.114.96.",
 		"188.114.97.",
 		"188.114.98.",
 		"188.114.99.",
+	}
+	secondaryPrefixes := []string{
 		"162.159.192.",
 		"162.159.193.",
 	}
 	seen := make(map[string]bool, count)
 	out := make([]string, 0, count)
 
-	// Prioritize 188.114.96..99 first (80% of candidates) since 162.159.x.x is often blocked on campus networks.
-	for len(out) < count {
+	// Evenly distribute ~85% of candidates across all four 188.114.96..99 subnets,
+	// and ~15% across 162.159.192..193 so every POP/subnet gets fair coverage.
+	primaryTarget := (count * 85) / 100
+	attempts := 0
+	maxAttempts := count * 20
+	for len(out) < count && attempts < maxAttempts {
+		attempts++
 		var prefix string
-		if len(out) < (count*4)/5 {
-			prefix = prefixes[randInt(4)]
+		if len(out) < primaryTarget {
+			prefix = primaryPrefixes[len(out)%len(primaryPrefixes)]
 		} else {
-			prefix = prefixes[randInt(len(prefixes))]
+			prefix = secondaryPrefixes[(len(out)-primaryTarget)%len(secondaryPrefixes)]
 		}
 		host := 1 + randInt(254)
 		port := warpScanPorts[randInt(len(warpScanPorts))]
@@ -429,11 +436,12 @@ func generateWarpCandidates(count int) []string {
 	return out
 }
 
+func scanAllWarpEndpoints(ctx context.Context, privKeyB64 string) ([]warpEndpointResult, error) {
+	return scanWarpEndpoints(ctx, privKeyB64, 0)
+}
+
 func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) ([]warpEndpointResult, error) {
-	if maxResults <= 0 {
-		maxResults = 25
-	}
-	candidates := generateWarpCandidates(200)
+	candidates := generateWarpCandidates(160)
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -444,9 +452,13 @@ func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) (
 	close(jobs)
 
 	var mu sync.Mutex
-	results := make([]warpEndpointResult, 0, maxResults)
+	capHint := maxResults
+	if capHint <= 0 {
+		capHint = len(candidates)
+	}
+	results := make([]warpEndpointResult, 0, capHint)
 
-	workers := 32
+	workers := 64
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -462,7 +474,7 @@ func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) (
 				}
 				mu.Lock()
 				results = append(results, warpEndpointResult{Endpoint: ep, RTT: rtt})
-				done := len(results) >= maxResults
+				done := maxResults > 0 && len(results) >= maxResults
 				mu.Unlock()
 				if done {
 					cancel()
@@ -484,17 +496,19 @@ func scanWarpEndpoints(ctx context.Context, privKeyB64 string, maxResults int) (
 		return results[i].RTT < results[j].RTT
 	})
 
-	// Re-probe the top 3 candidates once to eliminate initial UDP NAT warmup jitter.
-	topN := 3
+	// Re-probe the top 5 candidates twice each (keeping min RTT) to eliminate UDP NAT warmup jitter.
+	topN := 5
 	if len(results) < topN {
 		topN = len(results)
 	}
 	for i := 0; i < topN; i++ {
-		if ctx.Err() != nil {
-			break
-		}
-		if rtt2, ok := probeWarpEndpoint(ctx, results[i].Endpoint, privKeyB64); ok && rtt2 < results[i].RTT {
-			results[i].RTT = rtt2
+		for attempt := 0; attempt < 2; attempt++ {
+			if ctx.Err() != nil {
+				break
+			}
+			if rtt2, ok := probeWarpEndpoint(ctx, results[i].Endpoint, privKeyB64); ok && rtt2 < results[i].RTT {
+				results[i].RTT = rtt2
+			}
 		}
 	}
 	sort.Slice(results[:topN], func(i, j int) bool {

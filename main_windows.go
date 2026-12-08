@@ -1322,7 +1322,7 @@ func runOnlineSetup() {
 		if err != nil {
 			return errFirstTimeSetupBlocked
 		}
-		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 25)
+		endpoints, err := scanAllWarpEndpoints(ctx, id.PrivateKey)
 		if err != nil {
 			return errors.New("No open online route found on this network right now.")
 		}
@@ -1401,7 +1401,7 @@ func startOnlineSession() {
 			rtt, wok = checkWarpEndpoint(ctx, ep, id.PrivateKey)
 		}
 		if !wok {
-			endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 35)
+			endpoints, err := scanAllWarpEndpoints(ctx, id.PrivateKey)
 			if err != nil || len(endpoints) == 0 {
 				stopOnlineTunnel()
 				clearedEP := ep
@@ -1472,7 +1472,12 @@ func switchOnlineRoute() {
 	if jobBusy() || !sessionConnected || connMode != modeOnline {
 		return
 	}
-	job("Switching...", "Finding the fastest route...", "Measuring current route and scanning for faster ones.", "Switching...", func(ctx context.Context) error {
+	if sessionLatencyMs > 0 && sessionLatencyMs < 100 {
+		if !confirm(fmt.Sprintf("You're already on a good route (%d ms).\n\nDo you want to scan all routes again?", sessionLatencyMs)) {
+			return
+		}
+	}
+	job("Switching...", "Finding the fastest route...", "Measuring current route and scanning all routes.", "Switching...", func(ctx context.Context) error {
 		id, _, ok := loadCachedWarpIdentity()
 		if !ok {
 			return errors.New("Online profile missing. Connect to mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
@@ -1484,7 +1489,7 @@ func switchOnlineRoute() {
 		stopOnlineTunnel()
 
 		currentRTT, currentOK := probeEndpointBestRTT(ctx, currentEP, id.PrivateKey)
-		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 35)
+		endpoints, err := scanAllWarpEndpoints(ctx, id.PrivateKey)
 
 		var chosenEP string
 		var chosenRTT time.Duration
