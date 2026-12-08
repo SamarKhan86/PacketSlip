@@ -2329,43 +2329,6 @@ func wnd(hwnd, msg, wParam, lParam uintptr) uintptr {
 				}
 			}()
 		}
-		if wParam == timerIDWarpCheck && !jobBusy() && !quitting.Load() {
-			cfg := loadConfig()
-			ep := cfg.LastWarpEndpoint
-			if ep != "" {
-				if id, _, ok := loadCachedWarpIdentity(); ok {
-					warpWatchMu.Lock()
-					busy := warpCheckBusy || warpAlertedEP == ep
-					if !busy {
-						warpCheckBusy = true
-					}
-					warpWatchMu.Unlock()
-					if !busy {
-						go func(targetEP, privKey string) {
-							defer func() {
-								warpWatchMu.Lock()
-								warpCheckBusy = false
-								warpWatchMu.Unlock()
-							}()
-							_, wok := checkWarpEndpoint(appCtx, targetEP, privKey)
-							if wok {
-								warpWatchMu.Lock()
-								warpFailCount = 0
-								warpWatchMu.Unlock()
-								return
-							}
-							warpWatchMu.Lock()
-							warpFailCount++
-							fails := warpFailCount
-							warpWatchMu.Unlock()
-							if fails >= 2 && !quitting.Load() {
-								ui(func() { promptOnlineSetupAgain(targetEP) })
-							}
-						}(ep, id.PrivateKey)
-					}
-				}
-			}
-		}
 		return 0
 
 	case wmClose:
@@ -2584,7 +2547,6 @@ func main() {
 	refresh()
 
 	_, _, _ = procSetTimer.Call(mainHwnd, timerIDCompat, 3000, 0)
-	_, _, _ = procSetTimer.Call(mainHwnd, timerIDWarpCheck, 30000, 0)
 	_, _, _ = procSetTimer.Call(mainHwnd, timerIDSession, 1000, 0)
 
 	if licensed && startImmediately {
