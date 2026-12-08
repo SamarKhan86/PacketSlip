@@ -39,23 +39,23 @@ const (
 
 	bsOwnerDraw = 0x0000000B
 
-	wmDestroy        = 0x0002
-	wmSize           = 0x0005
-	wmPaint          = 0x000F
-	wmClose          = 0x0010
-	wmEraseBkgnd     = 0x0014
-	wmDrawItem       = 0x002B
-	wmSetFont        = 0x0030
-	wmSetIcon        = 0x0080
-	wmCommand        = 0x0111
-	wmTimer          = 0x0113
-	wmCtlColorEdit   = 0x0133
-	wmDpiChanged     = 0x02E0
-	wmLButtonUp      = 0x0202
-	wmLButtonDb      = 0x0203
-	wmRButtonUp      = 0x0205
-	wmAppTray        = 0x8001
-	wmAppUI          = 0x8002
+	wmDestroy      = 0x0002
+	wmSize         = 0x0005
+	wmPaint        = 0x000F
+	wmClose        = 0x0010
+	wmEraseBkgnd   = 0x0014
+	wmDrawItem     = 0x002B
+	wmSetFont      = 0x0030
+	wmSetIcon      = 0x0080
+	wmCommand      = 0x0111
+	wmTimer        = 0x0113
+	wmCtlColorEdit = 0x0133
+	wmDpiChanged   = 0x02E0
+	wmLButtonUp    = 0x0202
+	wmLButtonDb    = 0x0203
+	wmRButtonUp    = 0x0205
+	wmAppTray      = 0x8001
+	wmAppUI        = 0x8002
 
 	odsSelected = 0x0001
 	odsDisabled = 0x0004
@@ -115,20 +115,20 @@ const (
 	swRestore    = 9
 	cwUseDefault = 0x80000000
 
-	idcArrow    = 32512
-	idiApp      = 32512
-	smCxIcon    = 11
-	smCyIcon    = 12
-	smCxSmIcon  = 49
-	smCySmIcon  = 50
-	iconSmall   = 0
-	iconBig     = 1
-	diNormal    = 0x0003
-	mbOK        = 0x00000000
-	mbYesNo     = 0x00000004
-	mbIconInfo  = 0x00000040
-	mbIconWarn  = 0x00000030
-	idYes       = 6
+	idcArrow   = 32512
+	idiApp     = 32512
+	smCxIcon   = 11
+	smCyIcon   = 12
+	smCxSmIcon = 49
+	smCySmIcon = 50
+	iconSmall  = 0
+	iconBig    = 1
+	diNormal   = 0x0003
+	mbOK       = 0x00000000
+	mbYesNo    = 0x00000004
+	mbIconInfo = 0x00000040
+	mbIconWarn = 0x00000030
+	idYes      = 6
 
 	nimAdd     = 0x00000000
 	nimDelete  = 0x00000002
@@ -145,10 +145,10 @@ const (
 	timerIDWarpCheck = 2
 	timerIDSession   = 3
 
-	idBtnModeLocal  = 101
-	idBtnModeOnline = 102
-	idBtnPrimary    = 103
-	idBtnDisconnect = 104
+	idBtnModeLocal   = 101
+	idBtnModeOnline  = 102
+	idBtnPrimary     = 103
+	idBtnDisconnect  = 104
 	idBtnDetails     = 105
 	idBtnQuit        = 106
 	idBtnSwitchRoute = 107
@@ -336,16 +336,16 @@ var (
 	mainHwnd uintptr
 	hInst    uintptr
 
-	hFontDisplay    uintptr
-	hFontHeadline   uintptr
-	hFontTitle      uintptr
-	hFontTitleLg    uintptr
-	hFontBody       uintptr
-	hFontSmall      uintptr
-	hFontBtn        uintptr
-	hFontLabel      uintptr
-	hFontMono       uintptr
-	hFontMonoLg     uintptr
+	hFontDisplay  uintptr
+	hFontHeadline uintptr
+	hFontTitle    uintptr
+	hFontTitleLg  uintptr
+	hFontBody     uintptr
+	hFontSmall    uintptr
+	hFontBtn      uintptr
+	hFontLabel    uintptr
+	hFontMono     uintptr
+	hFontMonoLg   uintptr
 
 	brushSurf       uintptr
 	brushSurfLowest uintptr
@@ -407,11 +407,11 @@ var (
 	engineRunDir string
 	engineLogF   *os.File
 
-	warpWatchMu   sync.Mutex
-	warpCheckBusy bool
+	warpWatchMu              sync.Mutex
+	warpCheckBusy            bool
 	errFirstTimeSetupBlocked = errors.New("First-time setup is blocked on this network. Use mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
-	warpFailCount int
-	warpAlertedEP string
+	warpFailCount            int
+	warpAlertedEP            string
 )
 
 func init() {
@@ -1586,7 +1586,7 @@ func switchOnlineRoute() {
 		if stayedOnCurrent {
 			time.AfterFunc(120*time.Millisecond, func() {
 				ui(func() {
-					alert("Switched to fastest route.")
+					alert("Switched to fastest available route.")
 				})
 			})
 		}
