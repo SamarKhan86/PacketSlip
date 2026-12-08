@@ -1586,7 +1586,7 @@ func switchOnlineRoute() {
 		if stayedOnCurrent {
 			time.AfterFunc(120*time.Millisecond, func() {
 				ui(func() {
-					alert(fmt.Sprintf("You're already on the fastest route (%d ms).", lat))
+					alert("Switched to fastest route.")
 				})
 			})
 		}
