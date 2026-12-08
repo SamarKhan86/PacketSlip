@@ -1381,16 +1381,9 @@ func startOnlineSession() {
 	job("Connecting...", "Starting online route...", "Preparing your encrypted route and verifying services.", "Connecting...", func(ctx context.Context) error {
 		stopForce()
 
-		cfg := loadConfig()
-		if cfg.LastWarpEndpoint == "" {
-			ui(func() {
-				onlineReady = false
-				onlineNeedsRefresh = true
-			})
-			return errors.New("Online route not set up yet. Click Setup online first.")
-		}
 		id, _, ok := loadCachedWarpIdentity()
 		if !ok {
+			cfg := loadConfig()
 			cfg.LastWarpEndpoint = ""
 			_ = saveConfig(cfg)
 			ui(func() {
@@ -1400,27 +1393,37 @@ func startOnlineSession() {
 			return errors.New("Online profile missing. Connect to mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
 		}
 
-		confPath := awgConfigPath()
-		if _, err := os.Stat(confPath); err != nil {
-			if writtenPath, werr := writeAmneziaWGConfig(id, cfg.LastWarpEndpoint); werr != nil {
-				return werr
-			} else {
-				confPath = writtenPath
+		cfg := loadConfig()
+		ep := cfg.LastWarpEndpoint
+		var rtt time.Duration
+		wok := false
+		if ep != "" {
+			rtt, wok = checkWarpEndpoint(ctx, ep, id.PrivateKey)
+		}
+		if !wok {
+			endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 35)
+			if err != nil || len(endpoints) == 0 {
+				stopOnlineTunnel()
+				clearedEP := ep
+				cfg.LastWarpEndpoint = ""
+				_ = saveConfig(cfg)
+				ui(func() {
+					onlineReady = false
+					onlineNeedsRefresh = true
+					promptOnlineSetupAgain(clearedEP)
+				})
+				return errors.New("No open online route found on this network right now. Click Setup online (use mobile hotspot once if blocked on Wi-Fi).")
 			}
+			best := endpoints[0]
+			ep = best.Endpoint
+			rtt = best.RTT
+			cfg.LastWarpEndpoint = ep
+			_ = saveConfig(cfg)
 		}
 
-		rtt, wok := checkWarpEndpoint(ctx, cfg.LastWarpEndpoint, id.PrivateKey)
-		if !wok {
-			stopOnlineTunnel()
-			clearedEP := cfg.LastWarpEndpoint
-			cfg.LastWarpEndpoint = ""
-			_ = saveConfig(cfg)
-			ui(func() {
-				onlineReady = false
-				onlineNeedsRefresh = true
-				promptOnlineSetupAgain(clearedEP)
-			})
-			return errors.New("Saved online route expired. Click Setup online (use mobile hotspot once if blocked on Wi-Fi).")
+		confPath, err := writeAmneziaWGConfig(id, ep)
+		if err != nil {
+			return err
 		}
 
 		if err := startOnlineTunnelFromFile(ctx, confPath); err != nil {
@@ -1448,20 +1451,60 @@ func startOnlineSession() {
 	})
 }
 
+func probeEndpointBestRTT(ctx context.Context, ep, privKey string) (time.Duration, bool) {
+	if strings.TrimSpace(ep) == "" {
+		return 0, false
+	}
+	var best time.Duration
+	okAny := false
+	for i := 0; i < 2; i++ {
+		if rtt, ok := checkWarpEndpoint(ctx, ep, privKey); ok {
+			if !okAny || rtt < best {
+				best = rtt
+			}
+			okAny = true
+		}
+	}
+	return best, okAny
+}
+
 func switchOnlineRoute() {
 	if jobBusy() || !sessionConnected || connMode != modeOnline {
 		return
 	}
-	job("Switching...", "Finding a faster route...", "Testing open routes and reconnecting.", "Switching...", func(ctx context.Context) error {
+	job("Switching...", "Finding the fastest route...", "Measuring current route and scanning for faster ones.", "Switching...", func(ctx context.Context) error {
 		id, _, ok := loadCachedWarpIdentity()
 		if !ok {
 			return errors.New("Online profile missing. Connect to mobile hotspot once, click Setup online, then switch back to Wi-Fi.")
 		}
 
+		cfg := loadConfig()
+		currentEP := cfg.LastWarpEndpoint
+
 		stopOnlineTunnel()
 
-		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 25)
-		if err != nil {
+		currentRTT, currentOK := probeEndpointBestRTT(ctx, currentEP, id.PrivateKey)
+		endpoints, err := scanWarpEndpoints(ctx, id.PrivateKey, 35)
+
+		var chosenEP string
+		var chosenRTT time.Duration
+		stayedOnCurrent := false
+
+		if err == nil && len(endpoints) > 0 {
+			best := endpoints[0]
+			if currentOK && (best.Endpoint == currentEP || best.RTT >= currentRTT-5*time.Millisecond) {
+				chosenEP = currentEP
+				chosenRTT = currentRTT
+				stayedOnCurrent = true
+			} else {
+				chosenEP = best.Endpoint
+				chosenRTT = best.RTT
+			}
+		} else if currentOK {
+			chosenEP = currentEP
+			chosenRTT = currentRTT
+			stayedOnCurrent = true
+		} else {
 			ui(func() {
 				sessionConnected = false
 				uiView = viewConnect
@@ -1470,13 +1513,12 @@ func switchOnlineRoute() {
 			})
 			return errors.New("No open online route found on this network right now.")
 		}
-		best := endpoints[0]
-		confPath, err := writeAmneziaWGConfig(id, best.Endpoint)
+
+		confPath, err := writeAmneziaWGConfig(id, chosenEP)
 		if err != nil {
 			return err
 		}
-		cfg := loadConfig()
-		cfg.LastWarpEndpoint = best.Endpoint
+		cfg.LastWarpEndpoint = chosenEP
 		_ = saveConfig(cfg)
 
 		if err := startOnlineTunnelFromFile(ctx, confPath); err != nil {
@@ -1496,7 +1538,7 @@ func switchOnlineRoute() {
 		results := checkAccess(ctx)
 		lat := measureLocalLatencyMs(ctx)
 		if lat <= 0 {
-			lat = best.RTT.Milliseconds()
+			lat = chosenRTT.Milliseconds()
 		}
 		svc := computeServices(results, true)
 		ui(func() {
@@ -1507,7 +1549,15 @@ func switchOnlineRoute() {
 			sessionLatencyMs = lat
 			serviceOK = svc
 			uiView = viewDashboard
+			refresh()
 		})
+		if stayedOnCurrent {
+			time.AfterFunc(120*time.Millisecond, func() {
+				ui(func() {
+					alert(fmt.Sprintf("You're already on the fastest route (%d ms).", lat))
+				})
+			})
+		}
 		return nil
 	})
 }
@@ -2406,11 +2456,8 @@ func main() {
 	}
 
 	_ = appDataDir()
-	cfg := loadConfig()
-	if cfg.LastWarpEndpoint != "" {
-		if _, _, ok := loadCachedWarpIdentity(); ok {
-			onlineReady = true
-		}
+	if _, _, ok := loadCachedWarpIdentity(); ok {
+		onlineReady = true
 	}
 
 	if payload, ok := loadVerifiedLicense("windows", windowsDeviceFingerprint()); ok {
